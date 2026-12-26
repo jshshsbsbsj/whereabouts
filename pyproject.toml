@@ -1,0 +1,10 @@
+[project]
+name = "whereabouts"
+version = "0.1.0"
+description = "WHEREABOUTS — a private, local-first visual memory for your everyday spaces"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
