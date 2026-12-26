@@ -1,0 +1,37 @@
+name: Bug report
+description: Something in WHEREABOUTS is broken or behaves unexpectedly
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run python scripts/start.py
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: >-
+        OS, Python and Node versions. Pasting the output of
+        `python scripts/check_env.py` is perfect.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots
+      description: >-
+        Terminal output or a screenshot. WHEREABOUTS is local-first —
+        please don't attach personal photos or your data/ folder.
