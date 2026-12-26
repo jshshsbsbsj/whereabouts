@@ -1,0 +1,17 @@
+{
+  "description": "WHEREABOUTS \u2014 a private, local-first visual memory for your everyday spaces. Convenience scripts only; the frontend app lives in frontend/.",
+  "name": "whereabouts",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix frontend run build",
+    "check-env": "python scripts/check_env.py",
+    "dev": "python scripts/dev.py",
+    "download-model": "python scripts/download_model.py",
+    "start": "python scripts/start.py",
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "python -m pytest -q",
+    "test:frontend": "npm --prefix frontend test",
+    "typecheck": "npm --prefix frontend run typecheck"
+  },
+  "version": "0.1.0"
+}
