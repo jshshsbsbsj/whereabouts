@@ -55,7 +55,7 @@ It will never invent detections in the meantime.
 **Install fails (`model_download_failed`, 503)**
 The download needs internet access to GitHub release assets. Check your
 connection, firewall, and any proxy, then retry. A partial/corrupt file
-is rejected (Nano: pinned SHA-256 mismatch; Tiny: size/ONNX-load check)
+is rejected (pinned SHA-256 mismatch or size/ONNX-load check)
 rather than used. If you downloaded `yolox_nano.onnx` manually from the
 official release, placing it in `data/models/` also works.
 
