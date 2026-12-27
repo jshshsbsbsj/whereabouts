@@ -10,9 +10,9 @@ script (or the in-app install action) is the explicit opt-in.
   python scripts/download_model.py --force    # re-download even if present
 
 Source: official Megvii-BaseDetection YOLOX release 0.1.1rc0 (Apache-2.0).
-Nano is verified against a pinned SHA-256. Tiny has no pinned checksum
-(rather than guessing one — same policy as backend/app/vision/providers/
-yolox.py); it must exceed 1 MB and its computed SHA-256 is printed.
+Nano and Tiny are both verified against pinned SHA-256 checksums
+(same pins as backend/app/vision/providers/yolox.py) and must exceed
+1 MB.
 Downloads go to a temp file in the target directory and are moved into
 place atomically only after verification, so a failed download never
 leaves a partial model behind.
@@ -44,7 +44,7 @@ VARIANTS = {
     "tiny": {
         "filename": "yolox_tiny.onnx",
         "size_mb": 20.0,
-        "sha256": None,  # not pinned; size-checked, hash printed (see docstring)
+        "sha256": "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
     },
 }
 
