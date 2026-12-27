@@ -25,8 +25,8 @@ be merged, however polished it is:
    provider is for tests only, env-gated, and never a silent fallback:
    a missing model surfaces as `not_installed`.
 5. **Weights are never committed.** `*.onnx` and `data/` are git-ignored.
-   Model downloads are checksum-verified (Nano) or size + ONNX-load
-   checked (Tiny).
+   Model downloads are SHA-256 checksum-verified (YOLOX Nano/Tiny/Small
+   and CLIP semantic model).
 6. **License freedom.** New dependencies and models must be permissively
    licensed (MIT/BSD/Apache-2.0/ISC/HPND class). Copyleft (GPL/AGPL)
    components — including model weights — are not accepted as defaults.
@@ -92,14 +92,14 @@ components/logic alongside the source with Vitest.
 ## Code conventions
 
 - **Backend:** Python 3.11+, FastAPI + Pydantic v2, SQLAlchemy 2.
-  Follow the module contracts in `docs/CONTRACTS.md` (frozen API shapes:
+  Follow the API contract in `docs/API.md` (API shapes:
   normalized 0..1 boxes, UTC ISO-8601 timestamps, no absolute paths in
   API responses, structured errors `{"error": {"code", "message"}}`).
   Use `pathlib` everywhere; guard every file path against traversal
   (`safe_join`). Writes are staged then atomically moved.
 - **Frontend:** React 19 + TypeScript + Vite, React Router, TanStack
   Query, Lucide icons, custom CSS design tokens (see
-  `docs/DESIGN_SYSTEM.md`). No remote assets. Respect
+  `docs/BRAND.md`). No remote assets. Respect
   `prefers-reduced-motion` and the in-app reduced-motion setting.
   Keep detection overlays mapped to the rendered image content box.
 - **Copy:** follow the copy rules in `docs/UX_FLOWS.md`. When in doubt,
@@ -121,7 +121,7 @@ components/logic alongside the source with Vitest.
    change explicitly.
 4. Database schema changes need a versioned migration step and a note in
    `docs/ARCHITECTURE.md`.
-5. API changes update `docs/API.md` and `docs/CONTRACTS.md` together.
+5. API changes update `docs/API.md` in the same PR.
 
 ## Reporting bugs
 
