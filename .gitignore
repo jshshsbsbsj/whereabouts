@@ -16,3 +16,13 @@ htmlcov/
 .DS_Store
 backups/
 *.zip
+*.sqlite
+*.db
+.env.*
+!.env.example
+*.onnx.data
+test-results/
+playwright-report/
+.vite/
+*.tsbuildinfo
+dist/
