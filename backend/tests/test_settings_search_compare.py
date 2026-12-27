@@ -30,6 +30,7 @@ def test_default_settings_match_contract():
         "theme": "light",
         "reduced_motion": False,
         "max_upload_mb": 25,
+        "semantic_enabled": True,
     }
 
 
