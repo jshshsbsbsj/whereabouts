@@ -72,7 +72,7 @@ def test_export_shape_and_archive_contents(client, completed_scene, data_dir: Pa
             assert hashlib.sha256(content).hexdigest() == entry["sha256"]
             assert len(content) == entry["size_bytes"]
 
-    assert manifest["schema_version"] == 1
+    assert manifest["schema_version"] == 2
     assert manifest["app"] == "WHEREABOUTS"
     assert manifest["database"] == "database/whereabouts.sqlite3"
     assert "manifest.json" in names
