@@ -8,7 +8,7 @@ shared plumbing every service needs:
 - :func:`build_state` — one-call construction for ``app.main``.
 - Small defensive adapters (``api_error``, ``utcnow``, ``isoformat``,
   ``open_session``, category helpers) that code against the frozen
-  contracts in ``docs/CONTRACTS.md`` while tolerating sibling modules
+  contract in ``docs/API.md`` while tolerating sibling modules
   landing in parallel.
 
 State contract (what ``app.main`` sets on ``request.app.state`` — see
@@ -52,7 +52,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AppState",
