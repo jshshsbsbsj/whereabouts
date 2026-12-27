@@ -1,5 +1,5 @@
 /**
- * API client tests (PRD §37): error-envelope parsing is the contract-critical
+ * API client tests: error-envelope parsing is the contract-critical
  * part — {"error":{"code","message"}} must surface as ApiError(status, code,
  * message), with safe fallbacks for non-JSON / malformed bodies and network
  * failure. fetch is mocked; no backend involved.
