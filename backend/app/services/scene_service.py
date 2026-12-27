@@ -1,4 +1,4 @@
-"""Scene lifecycle service (PRD Agents 18 capture / 34 lifecycle).
+"""Scene lifecycle service.
 
 Owns: create (validate → staged write → DB pending + job → enqueue),
 list/get/patch/delete/retry, detection patch, image file resolution,
@@ -29,6 +29,10 @@ from .settings_service import get_settings_dict
 
 __all__ = [
     "create_scene",
+    "create_video_scene",
+    "scene_video_path",
+    "scene_frame_path",
+    "backfill_embeddings",
     "list_scenes",
     "get_scene",
     "get_scene_detail",
@@ -81,6 +85,11 @@ def serialize_detection(det: Any) -> dict[str, Any]:
         "y2": float(det.y2),
         "is_hidden": bool(det.is_hidden),
         "is_user_edited": bool(det.is_user_edited),
+        "frame_timestamp_ms": (
+            int(det.frame_timestamp_ms)
+            if getattr(det, "frame_timestamp_ms", None) is not None else None
+        ),
+        "source": str(getattr(det, "source", None) or "detector"),
     }
 
 
@@ -111,10 +120,33 @@ def serialize_scene_summary(scene: Any) -> dict[str, Any]:
         "provider_id": scene.provider_id,
         "model_name": scene.model_name,
         "is_demo": bool(scene.is_demo),
+        "media_type": str(getattr(scene, "media_type", None) or "image"),
+        "place_id": (
+            str(scene.place_id) if getattr(scene, "place_id", None) else None
+        ),
+        "place_name": _place_name(scene),
+        "duration_ms": (
+            int(scene.duration_ms)
+            if getattr(scene, "duration_ms", None) is not None else None
+        ),
+        "frame_count": int(getattr(scene, "frame_count", 0) or 0),
     }
 
 
-def serialize_scene_detail(scene: Any) -> dict[str, Any]:
+def _place_name(scene: Any) -> str | None:
+    """Place display name; None when unassigned or session detached."""
+    if not getattr(scene, "place_id", None):
+        return None
+    try:
+        place = scene.place
+    except Exception:  # detached instance / relationship unavailable
+        return None
+    return str(place.name) if place is not None else None
+
+
+def serialize_scene_detail(
+    scene: Any, paths: Any = None
+) -> dict[str, Any]:
     detail = serialize_scene_summary(scene)
     detections = sorted(
         list(getattr(scene, "detections", []) or []),
@@ -126,7 +158,41 @@ def serialize_scene_detail(scene: Any) -> dict[str, Any]:
     detail["inference_ms"] = (
         float(scene.inference_ms) if scene.inference_ms is not None else None
     )
+    detail["frames"] = _scene_frames(scene, detections, paths)
     return detail
+
+
+def _scene_frames(
+    scene: Any, detections: list[Any], paths: Any = None
+) -> list[dict[str, Any]]:
+    """Keyframe list for a video scene ([] for photos).
+
+    Union of detection frame timestamps (with visible detection
+    counts) and frame files present under ``cache/frames/<id>/``
+    (``<ts:06d>.jpg``), so frames with no detections still appear
+    for scrubbing while their files survive cache cleanup.
+    """
+    if str(getattr(scene, "media_type", None) or "image") != "video":
+        return []
+    counts: Counter = Counter()
+    for det in detections:
+        ts = getattr(det, "frame_timestamp_ms", None)
+        if ts is not None and not det.is_hidden:
+            counts[int(ts)] += 1
+    timestamps = set(counts)
+    if paths is not None:
+        frames_dir = Path(paths.root) / "cache" / "frames" / str(scene.id)
+        try:
+            if frames_dir.is_dir():
+                for entry in frames_dir.iterdir():
+                    if entry.is_file() and re.fullmatch(r"\d+\.jpg", entry.name):
+                        timestamps.add(int(entry.stem))
+        except OSError:
+            pass
+    return [
+        {"timestamp_ms": ts, "detection_count": int(counts.get(ts, 0))}
+        for ts in sorted(timestamps)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -194,6 +260,20 @@ def _clean_text(value: Any, limit: int, field_name: str) -> str | None:
     return text or None
 
 
+def _validate_place_id(session: Any, place_id: Any) -> str | None:
+    """Return a verified place id (or None); 422 for an unknown id."""
+    if place_id is None or (isinstance(place_id, str) and not place_id.strip()):
+        return None
+    from app.db.models import Place
+
+    if session.get(Place, str(place_id)) is None:
+        raise api_error(
+            422, "validation_error",
+            "place_id does not refer to an existing place.",
+        )
+    return str(place_id)
+
+
 def create_scene(
     state: Any,
     data: bytes,
@@ -203,6 +283,7 @@ def create_scene(
     tags: Any = None,
     captured_at: Any = None,
     filename: str | None = None,
+    place_id: Any = None,
 ) -> dict[str, Any]:
     """Validate + store an uploaded image as a pending scene; enqueue it.
 
@@ -215,6 +296,7 @@ def create_scene(
 
     with open_session(state) as session:
         settings = get_settings_dict(session)
+        verified_place_id = _validate_place_id(session, place_id)
     max_mb = int(settings.get("max_upload_mb", 25))
     normalized = validate_and_normalize(data, max_mb=max_mb)
 
@@ -266,6 +348,8 @@ def create_scene(
                 model_name=(str(getattr(provider, "name", "") or "") or None),
                 inference_ms=None,
                 is_demo=False,
+                media_type="image",
+                place_id=verified_place_id,
             )
             session.add(scene)
             session.flush()
@@ -308,7 +392,8 @@ def _get_scene_or_404(session: Any, scene_id: str) -> Any:
 
 def get_scene(state: Any, scene_id: str) -> dict[str, Any]:
     with open_session(state) as session:
-        return serialize_scene_detail(_get_scene_or_404(session, scene_id))
+        scene = _get_scene_or_404(session, scene_id)
+        return serialize_scene_detail(scene, paths=getattr(state, "paths", None))
 
 
 get_scene_detail = get_scene
@@ -323,6 +408,7 @@ def list_scenes(
     tag: str | None = None,
     status: str | None = None,
     sort: str = "recent",
+    place_id: str | None = None,
 ) -> dict[str, Any]:
     from app.db.models import Scene
 
@@ -340,6 +426,8 @@ def list_scenes(
         wanted_tag = normalize_term(tag) if tag else ""
         for scene in scenes:
             if status and scene.status != status:
+                continue
+            if place_id and str(getattr(scene, "place_id", "") or "") != str(place_id):
                 continue
             tags = _tags_of(scene)
             if wanted_tag and wanted_tag not in [normalize_term(t) for t in tags]:
@@ -377,7 +465,7 @@ def list_scenes(
 def patch_scene(state: Any, scene_id: str, patch: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(patch, dict):
         raise api_error(422, "validation_error", "Scene update must be an object.")
-    unknown = set(patch) - {"title", "note", "tags"}
+    unknown = set(patch) - {"title", "note", "tags", "place_id"}
     if unknown:
         raise api_error(
             422, "validation_error",
@@ -391,10 +479,14 @@ def patch_scene(state: Any, scene_id: str, patch: dict[str, Any]) -> dict[str, A
             scene.note = _clean_text(patch["note"], _MAX_NOTE, "note")
         if "tags" in patch and patch["tags"] is not None:
             _set_scene_tags(session, scene, parse_tags(patch["tags"]))
+        if "place_id" in patch:
+            # Explicit null (or empty) unassigns; a string must exist.
+            scene.place_id = _validate_place_id(session, patch["place_id"])
+            session.expire(scene, ["place"])
         scene.updated_at = utcnow()
         session.flush()
         session.expire(scene, ["tags"])
-        return serialize_scene_detail(scene)
+        return serialize_scene_detail(scene, paths=getattr(state, "paths", None))
 
 
 def _managed_file(paths: Any, relpath: str | None, fallback_rel: str) -> Path | None:
@@ -420,6 +512,9 @@ def _remove_scene_files(state: Any, scene: Any) -> None:
         _managed_file(paths, scene.normalized_relpath, f"library/{scene.id}.jpg"),
         _managed_file(paths, scene.thumbnail_relpath, f"thumbnails/{scene.id}.jpg"),
         _managed_file(paths, scene.annotated_relpath, f"annotated/{scene.id}.jpg"),
+        # V2: original video file in library/ (poster is normalized).
+        _managed_file(paths, getattr(scene, "video_relpath", None),
+                      f"library/{scene.id}.mp4"),
     ]
     for target in targets:
         if target is not None:
@@ -427,10 +522,19 @@ def _remove_scene_files(state: Any, scene: Any) -> None:
                 target.unlink(missing_ok=True)
             except OSError:
                 pass
+    # V2: extracted keyframes cache/frames/<scene_id>/ (id is a UUID
+    # we generated; still refuse anything path-like).
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", str(scene.id)):
+        frames_dir = Path(paths.root) / "cache" / "frames" / str(scene.id)
+        try:
+            if frames_dir.is_dir() and not frames_dir.is_symlink():
+                shutil.rmtree(frames_dir, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def delete_scene(state: Any, scene_id: str) -> dict[str, Any]:
-    from app.db.models import Detection, ProcessingJob, SceneTag
+    from app.db.models import Detection, ProcessingJob, SceneEmbedding, SceneTag
 
     with open_session(state) as session:
         scene = _get_scene_or_404(session, scene_id)
@@ -439,7 +543,11 @@ def delete_scene(state: Any, scene_id: str) -> dict[str, Any]:
             "normalized_relpath": scene.normalized_relpath,
             "thumbnail_relpath": scene.thumbnail_relpath,
             "annotated_relpath": scene.annotated_relpath,
+            "video_relpath": getattr(scene, "video_relpath", None),
         })()
+        session.query(SceneEmbedding).filter(
+            SceneEmbedding.scene_id == scene.id
+        ).delete(synchronize_session=False)
         session.query(Detection).filter(Detection.scene_id == scene.id).delete(
             synchronize_session=False
         )
@@ -679,9 +787,12 @@ def delete_all_data(state: Any) -> dict[str, Any]:
 
     Settings, model weights and backup archives are kept.
     """
-    from app.db.models import Detection, ProcessingJob, Scene, SceneTag, Tag
+    from app.db.models import (
+        Detection, ProcessingJob, Scene, SceneEmbedding, SceneTag, Tag,
+    )
 
     with open_session(state) as session:
+        session.query(SceneEmbedding).delete(synchronize_session=False)
         session.query(Detection).delete(synchronize_session=False)
         session.query(ProcessingJob).delete(synchronize_session=False)
         session.query(SceneTag).delete(synchronize_session=False)
@@ -703,3 +814,285 @@ def delete_all_data(state: Any) -> dict[str, Any]:
             except OSError:
                 continue
     return {"deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# Video scenes (V2)
+# ---------------------------------------------------------------------------
+
+_VIDEO_MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+}
+
+
+def create_video_scene(
+    state: Any,
+    staged_path: Path,
+    ext: str,
+    *,
+    title: Any = None,
+    note: Any = None,
+    tags: Any = None,
+    captured_at: Any = None,
+    place_id: Any = None,
+    content_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Validate a staged video upload and store it as a pending scene.
+
+    The route streams the upload to ``cache/staging-<id>.<ext>``
+    enforcing the 200 MB cap while writing; this function owns the
+    rest: place validation, ``validate_video`` (container/codec/
+    duration caps, structured errors), atomic move to
+    ``library/<id>.<ext>``, DB row (``media_type='video'``,
+    ``video_relpath``, probed duration/dimensions; poster/thumbnail
+    are produced later by video processing) and enqueue.  The staged
+    file is removed on every failure path.
+    """
+    from app.db.models import ProcessingJob, Scene
+    from app.imaging.video import validate_video
+
+    ext = ext.lower()
+    if ext not in _VIDEO_MEDIA_TYPES:
+        Path(staged_path).unlink(missing_ok=True)
+        raise api_error(
+            415, "unsupported_media_type",
+            "Video must be an mp4, webm or mov file.",
+        )
+    scene_id = str(uuid.uuid4())
+    paths = state.paths
+    paths.ensure()
+    video_rel = f"library/{scene_id}{ext}"
+    final_video = paths.library / f"{scene_id}{ext}"
+    provider = None
+    try:
+        provider = state.provider
+    except Exception:
+        provider = None
+    try:
+        with open_session(state) as session:
+            verified_place_id = _validate_place_id(session, place_id)
+        info = validate_video(staged_path)  # raises structured ApiErrors
+        clean_title = _clean_text(title, _MAX_TITLE, "title")
+        clean_note = _clean_text(note, _MAX_NOTE, "note")
+        tag_displays = parse_tags(tags)
+        captured = parse_datetime(captured_at) or utcnow()
+        os.replace(staged_path, final_video)
+        with open_session(state) as session:
+            scene = Scene(
+                id=scene_id,
+                title=clean_title,
+                note=clean_note,
+                captured_at=captured,
+                created_at=utcnow(),
+                updated_at=utcnow(),
+                normalized_relpath=None,  # poster, set by video processing
+                thumbnail_relpath=None,
+                annotated_relpath=None,
+                width=int(info["width"]) if info.get("width") else None,
+                height=int(info["height"]) if info.get("height") else None,
+                content_sha256=content_sha256,
+                status="pending",
+                processing_error_code=None,
+                provider_id=(str(getattr(provider, "provider_id", "") or "") or None),
+                model_name=(str(getattr(provider, "name", "") or "") or None),
+                inference_ms=None,
+                is_demo=False,
+                media_type="video",
+                place_id=verified_place_id,
+                duration_ms=int(info["duration_ms"]),
+                video_relpath=video_rel,
+                frame_count=0,
+            )
+            session.add(scene)
+            session.flush()
+            if tag_displays:
+                _set_scene_tags(session, scene, tag_displays)
+            session.add(ProcessingJob(
+                id=str(uuid.uuid4()), scene_id=scene_id, status="pending",
+            ))
+            session.flush()
+            detail = serialize_scene_detail(scene, paths=paths)
+    except Exception:
+        for leftover in (Path(staged_path), final_video):
+            try:
+                leftover.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+    coordinator = getattr(state, "coordinator", None)
+    if coordinator is not None:
+        try:
+            coordinator.enqueue(scene_id)
+        except Exception:
+            pass  # pending in DB; worker poll recovers
+    return detail
+
+
+def scene_video_path(state: Any, scene_id: str) -> tuple[Path, str]:
+    """Resolve a video scene's original file + media type (404-safe)."""
+    with open_session(state) as session:
+        scene = _get_scene_or_404(session, scene_id)
+        media_type = str(getattr(scene, "media_type", None) or "image")
+        video_relpath = getattr(scene, "video_relpath", None)
+    if media_type != "video" or not video_relpath:
+        raise api_error(404, "video_not_found", "This scene has no video.")
+    path = _managed_file(state.paths, video_relpath, f"library/{scene_id}.mp4")
+    if path is None or not path.is_file():
+        raise api_error(404, "video_not_found", "Video file is not available.")
+    return path, _VIDEO_MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
+
+
+def scene_frame_path(state: Any, scene_id: str, timestamp_ms: int) -> Path:
+    """Nearest extracted keyframe file for ``timestamp_ms`` (404-safe)."""
+    with open_session(state) as session:
+        scene = _get_scene_or_404(session, scene_id)
+        media_type = str(getattr(scene, "media_type", None) or "image")
+    if media_type != "video":
+        raise api_error(404, "frame_not_found", "This scene has no video frames.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", str(scene_id)):
+        raise api_error(404, "frame_not_found", "Frame is not available.")
+    frames_dir = Path(state.paths.root) / "cache" / "frames" / str(scene_id)
+    candidates: list[tuple[int, Path]] = []
+    try:
+        if frames_dir.is_dir():
+            for entry in frames_dir.iterdir():
+                if entry.is_file() and re.fullmatch(r"\d+\.jpg", entry.name):
+                    candidates.append((int(entry.stem), entry))
+    except OSError:
+        candidates = []
+    if not candidates:
+        raise api_error(
+            404, "frame_not_found",
+            "No extracted frames are available for this scene.",
+        )
+    wanted = max(0, int(timestamp_ms))
+    return min(candidates, key=lambda c: (abs(c[0] - wanted), c[0]))[1]
+
+
+# ---------------------------------------------------------------------------
+# Semantic backfill (V2)
+# ---------------------------------------------------------------------------
+
+_BACKFILL_MAX_SCENES = 200
+_BACKFILL_MAX_CROPS_PER_SCENE = 50
+
+
+def backfill_embeddings(state: Any, *, cap: int = _BACKFILL_MAX_SCENES) -> dict[str, Any]:
+    """Embed existing completed scenes that lack a scene embedding.
+
+    Synchronous and bounded (<=200 scenes per call) so it can run in
+    a request; call again to continue.  Whole-scene embedding uses
+    the normalized image (poster for video); detection crops use the
+    normalized image for photos and the matching keyframe file for
+    video (skipped when that frame file is gone — never cropped
+    from the wrong frame).  Per-scene failures are counted as
+    skipped, never fatal.  503 when semantic is disabled or the
+    model is not installed/ready.
+    """
+    from .settings_service import semantic_active
+
+    embedder = semantic_active(state)
+    if embedder is None:
+        raise api_error(
+            503, "semantic_unavailable",
+            "Semantic search is disabled or its model is not installed yet.",
+        )
+    cap = max(1, min(_BACKFILL_MAX_SCENES, int(cap or _BACKFILL_MAX_SCENES)))
+
+    from app.db.models import Detection, Scene, SceneEmbedding
+
+    counts = {"scenes_considered": 0, "scenes_embedded": 0,
+              "detections_embedded": 0, "skipped": 0}
+    with open_session(state) as session:
+        embedded_ids = {
+            str(row[0]) for row in session.query(SceneEmbedding.scene_id).all()
+        }
+        scenes = [
+            s for s in session.query(Scene)
+            .filter(Scene.status == "completed")
+            .order_by(Scene.created_at.asc())
+            .all()
+            if str(s.id) not in embedded_ids
+        ][:cap]
+        counts["scenes_considered"] = len(scenes)
+        for scene in scenes:
+            try:
+                counts["detections_embedded"] += _embed_one_scene(
+                    state, session, embedder, scene, Detection, SceneEmbedding
+                )
+                counts["scenes_embedded"] += 1
+            except Exception:
+                counts["skipped"] += 1
+        session.flush()
+    return counts
+
+
+def _embed_one_scene(state, session, embedder, scene, Detection, SceneEmbedding) -> int:
+    """Store scene + missing crop embeddings for one scene; returns crops."""
+    import numpy as np
+    from PIL import Image
+
+    image_path = _managed_file(
+        state.paths, scene.normalized_relpath, f"library/{scene.id}.jpg"
+    )
+    if image_path is None or not image_path.is_file():
+        raise FileNotFoundError("scene image missing")
+    with Image.open(image_path) as img:
+        image = img.convert("RGB").copy()
+    vector = np.asarray(embedder.embed_image(image), dtype="<f4").ravel()
+    if vector.size == 0 or not np.all(np.isfinite(vector)):
+        raise ValueError("bad scene embedding")
+    session.add(SceneEmbedding(
+        scene_id=str(scene.id),
+        embedding=vector.tobytes(),
+        model_id=str(getattr(embedder, "model_id", "semantic") or "semantic"),
+        created_at=utcnow(),
+    ))
+
+    crops = 0
+    detections = (
+        session.query(Detection)
+        .filter(Detection.scene_id == scene.id, Detection.embedding.is_(None))
+        .limit(_BACKFILL_MAX_CROPS_PER_SCENE)
+        .all()
+    )
+    frame_cache: dict[int, Any] = {}
+    for det in detections:
+        try:
+            source = image
+            ts = getattr(det, "frame_timestamp_ms", None)
+            if ts is not None:
+                if int(ts) not in frame_cache:
+                    frame_path = (
+                        Path(state.paths.root) / "cache" / "frames"
+                        / str(scene.id) / f"{int(ts):06d}.jpg"
+                    )
+                    if not frame_path.is_file():
+                        frame_cache[int(ts)] = None
+                    else:
+                        with Image.open(frame_path) as fimg:
+                            frame_cache[int(ts)] = fimg.convert("RGB").copy()
+                source = frame_cache[int(ts)]
+                if source is None:
+                    continue  # never crop a video detection from the poster
+            width, height = source.size
+            box = (
+                max(0, int(det.x1 * width)), max(0, int(det.y1 * height)),
+                min(width, int(det.x2 * width)), min(height, int(det.y2 * height)),
+            )
+            if box[2] <= box[0] or box[3] <= box[1]:
+                continue
+            crop_vector = np.asarray(
+                embedder.embed_image(source.crop(box)), dtype="<f4"
+            ).ravel()
+            if crop_vector.size == 0 or not np.all(np.isfinite(crop_vector)):
+                continue
+            det.embedding = crop_vector.tobytes()
+            crops += 1
+        except Exception:
+            continue  # crop embedding is best-effort
+    session.flush()
+    return crops
