@@ -28,14 +28,34 @@ import {
   getScene,
   retryScene,
   sceneImageUrl,
+  sceneVideoUrl,
 } from '../../lib/api';
+import PlacePicker from '../places/PlacePicker';
+import Logo from '../../components/Logo';
+import './capture.css';
+import { formatTimestampMs } from '../video/videoHelpers';
+
+function videoUrlFor(id: string): string {
+  try {
+    return sceneVideoUrl(id);
+  } catch {
+    return `/api/v1/scenes/${encodeURIComponent(id)}/video`;
+  }
+}
 import { formatBytes, formatConfidence, prettyLabel } from '../../lib/format';
 import DetectionOverlay from '../../components/DetectionOverlay';
 import StatusPill from '../../components/StatusPill';
 import { useToast } from '../../components/Toast';
 
-const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp'];
-const MAX_BYTES = 25 * 1024 * 1024;
+const ACCEPTED_IMAGES = ['image/jpeg', 'image/png', 'image/webp'];
+const ACCEPTED_VIDEOS = ['video/mp4', 'video/webm', 'video/quicktime'];
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_SECONDS = 10 * 60;
+
+function isVideoFile(file: File): boolean {
+  return ACCEPTED_VIDEOS.includes(file.type) || /\.(mp4|webm|mov)$/i.test(file.name);
+}
 
 type Phase = 'idle' | 'uploading' | 'saved';
 
@@ -50,6 +70,7 @@ export default function CapturePage() {
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
   const [tagsInput, setTagsInput] = useState('');
+  const [placeId, setPlaceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -102,12 +123,18 @@ export default function CapturePage() {
   }, [cameraOpen]);
 
   const acceptFile = useCallback((candidate: File) => {
-    if (!ACCEPTED.includes(candidate.type)) {
-      setError('That file type isn’t supported. Please choose a JPEG, PNG, or WebP photo.');
+    const video = isVideoFile(candidate);
+    if (!video && !ACCEPTED_IMAGES.includes(candidate.type)) {
+      setError(
+        'That file type isn’t supported. Please choose a JPEG, PNG, or WebP photo, or an MP4, WebM, or MOV video.',
+      );
       return;
     }
-    if (candidate.size > MAX_BYTES) {
-      setError(`That photo is ${formatBytes(candidate.size)} — the limit is 25 MB.`);
+    const limit = video ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    if (candidate.size > limit) {
+      setError(
+        `That ${video ? 'video' : 'photo'} is ${formatBytes(candidate.size)} — the limit is ${video ? '200 MB' : '25 MB'}.`,
+      );
       return;
     }
     if (previewRef.current) URL.revokeObjectURL(previewRef.current);
@@ -211,11 +238,13 @@ export default function CapturePage() {
         note,
         tags: tagsInput.split(','),
         capturedAt: new Date().toISOString(),
+        placeId,
       });
       setSavedId(created.id);
       setPhase('saved');
       void queryClient.invalidateQueries({ queryKey: ['scenes'] });
       void queryClient.invalidateQueries({ queryKey: ['insights'] });
+      void queryClient.invalidateQueries({ queryKey: ['places'] });
     } catch (err) {
       setPhase('idle');
       setError(
@@ -237,6 +266,8 @@ export default function CapturePage() {
     },
   });
 
+  const fileIsVideo = file !== null && isVideoFile(file);
+  const savedIsVideo = scene.data?.media_type === 'video' || fileIsVideo;
   const status = scene.data?.status;
   const busy = phase === 'uploading' || status === 'pending' || status === 'processing';
   const detections = [...(scene.data?.detections ?? [])]
@@ -245,7 +276,7 @@ export default function CapturePage() {
 
   const stages: { label: string; state: 'done' | 'active' | 'todo' | 'failed' }[] = [
     {
-      label: 'Saving photo locally',
+      label: savedIsVideo ? 'Saving video locally' : 'Saving photo locally',
       state: phase === 'uploading' ? 'active' : phase === 'saved' ? 'done' : 'todo',
     },
     {
@@ -260,7 +291,9 @@ export default function CapturePage() {
     {
       label:
         status === 'processing'
-          ? 'Detecting objects on this computer…'
+          ? savedIsVideo
+            ? 'Sampling frames and detecting objects on this computer…'
+            : 'Detecting objects on this computer…'
           : status === 'completed'
             ? 'Detection complete'
             : status === 'failed'
@@ -280,13 +313,30 @@ export default function CapturePage() {
   ];
 
   return (
-    <>
-      <p className="eyebrow">Capture</p>
-      <h1 className="page-title">{importMode ? 'Import a scene.' : 'Remember this space.'}</h1>
-      <p className="lede">
-        One intentional photo at a time. Detection runs locally on this computer, and nothing
-        is saved until you choose “Remember this scene”.
-      </p>
+    <div className="wa-capture">
+      <header className="wa-cap-hero">
+        <p className="eyebrow">✦ Capture</p>
+        <h1 className="page-title">
+          {importMode ? <>Import a <span className="wa-cap-title-grad">scene.</span></> : <>Remember <span className="wa-cap-title-grad">this space.</span></>}
+        </h1>
+        <svg className="wa-cap-underline" viewBox="0 0 340 10" aria-hidden="true"><path d="M4 7 C 90 2, 240 2, 336 6" /></svg>
+        <p className="lede">
+          One intentional photo or short video at a time. Detection runs locally on this
+          computer — videos are sampled into keyframes, not tracked frame by frame — and nothing
+          is saved until you choose “Remember this scene”.
+        </p>
+        <div className="wa-cap-slogan">
+          <Logo variant="mark" size={34} animated />
+          <span>WHEREABOUTS — Your world, remembered.</span>
+        </div>
+        <div className="wa-cap-pills" aria-hidden="true">
+          <span className="wa-cap-pill">⚡ One tap</span>
+          <span className="wa-cap-pill">🔒 100% on-device</span>
+          <span className="wa-cap-pill">🎬 Photo + video</span>
+          <span className="wa-cap-pill">👁️ Local detection</span>
+          <span className="wa-cap-hand">never wonder again ↘</span>
+        </div>
+      </header>
 
       {model.data?.state === 'not_installed' ? (
         <div className="alert alert-warn" role="status" style={{ marginTop: 22 }}>
@@ -317,6 +367,7 @@ export default function CapturePage() {
             <div>
               <div className="result-head">
                 <StatusPill status="completed" />
+                {scene.data.media_type !== 'video' && (
                 <div className="view-toggle" role="group" aria-label="Result view">
                   <button
                     type="button"
@@ -335,8 +386,27 @@ export default function CapturePage() {
                     Annotated
                   </button>
                 </div>
+                )}
               </div>
-              {view === 'overlay' ? (
+              {scene.data.media_type === 'video' ? (
+                <div className="wa-cap-stage">
+                  <video
+                    className="preview-img"
+                    controls
+                    preload="metadata"
+                    src={videoUrlFor(scene.data.id)}
+                    aria-label={`Saved video: ${scene.data.title.trim() || 'untitled scene'}`}
+                  />
+                  <p className="small muted" style={{ marginTop: 12 }}>
+                    Detection ran on sampled keyframes
+                    {scene.data.frame_count ? ` (${scene.data.frame_count} frames)` : ''}. Open
+                    this scene in Memories to see boxes synced to playback and jump to each
+                    detection’s timestamp.
+                  </p>
+                </div>
+              ) : view === 'overlay' ? (
+                <div className="wa-cap-stage">
+                <span className="wa-cap-stamp" aria-hidden="true">Found</span>
                 <DetectionOverlay
                   src={sceneImageUrl(scene.data.id, 'normalized')}
                   alt={scene.data.title.trim() || 'Saved scene'}
@@ -344,20 +414,55 @@ export default function CapturePage() {
                   selectedId={selectedDet}
                   onSelect={setSelectedDet}
                 />
+                </div>
               ) : (
+                <div className="wa-cap-stage">
+                <span className="wa-cap-stamp" aria-hidden="true">Found</span>
                 <img
                   className="preview-img"
                   src={sceneImageUrl(scene.data.id, 'annotated')}
                   alt={`Annotated ${scene.data.title.trim() || 'saved scene'} with detection boxes`}
                 />
+                </div>
               )}
+              <p className="wa-cap-caption" aria-hidden="true">stamped into your atlas — <span className="wa-cap-hand">found &amp; remembered</span></p>
               <p className="small muted" style={{ marginTop: 12 }}>
                 Boxes show where categories were detected in this saved scene, at capture time.
               </p>
             </div>
           ) : previewUrl ? (
             <div className="preview-wrap">
-              <img className="preview-img" src={previewUrl} alt="Scene to remember" />
+              {file ? (
+                <span className="wa-cap-filechip">{fileIsVideo ? '🎬' : '📸'} {file.name} · {formatBytes(file.size)}</span>
+              ) : null}
+              {busy ? <div className="wa-cap-scan" aria-hidden="true" /> : null}
+              <span className="wa-cap-corner wa-cap-corner--tl" aria-hidden="true" />
+              <span className="wa-cap-corner wa-cap-corner--tr" aria-hidden="true" />
+              <span className="wa-cap-corner wa-cap-corner--bl" aria-hidden="true" />
+              <span className="wa-cap-corner wa-cap-corner--br" aria-hidden="true" />
+              {fileIsVideo ? (
+                <video
+                  className="preview-img"
+                  controls
+                  preload="metadata"
+                  src={previewUrl}
+                  aria-label="Video to remember"
+                  onLoadedMetadata={(e) => {
+                    const duration = e.currentTarget.duration;
+                    if (Number.isFinite(duration) && duration > MAX_VIDEO_SECONDS) {
+                      setError(
+                        `That video is about ${Math.round(duration / 60)} minutes — the limit is 10 minutes. Trim it and try again; nothing was saved.`,
+                      );
+                      resetAll();
+                    }
+                  }}
+                />
+              ) : (
+                <img className="preview-img" src={previewUrl} alt="Scene to remember" />
+              )}
+              <p className="wa-cap-caption" aria-hidden="true">
+                {busy ? <span className="wa-cap-hand">remembering this moment…</span> : fileIsVideo ? 'a moving memory, pinned' : 'pinned to your atlas'}
+              </p>
               {phase !== 'saved' ? (
                 <div className="preview-actions">
                   <button
@@ -366,7 +471,7 @@ export default function CapturePage() {
                     onClick={() => fileInputRef.current?.click()}
                     disabled={busy}
                   >
-                    <ImagePlus size={15} /> Choose a different photo
+                    <ImagePlus size={15} /> Choose a different {fileIsVideo ? 'video' : 'photo'}
                   </button>
                   <button
                     type="button"
@@ -389,21 +494,26 @@ export default function CapturePage() {
               onDragLeave={() => setDragging(false)}
               onDrop={onDrop}
             >
+              <span className="wa-cap-corner wa-cap-corner--tl" aria-hidden="true" />
+              <span className="wa-cap-corner wa-cap-corner--tr" aria-hidden="true" />
+              <span className="wa-cap-corner wa-cap-corner--bl" aria-hidden="true" />
+              <span className="wa-cap-corner wa-cap-corner--br" aria-hidden="true" />
               <div className="empty-icon" aria-hidden="true">
                 <ScanEye size={28} />
               </div>
-              <h3>Drop a photo here</h3>
+              <h3>Drop a photo or video here</h3>
               <p>
-                JPEG, PNG, or WebP up to 25 MB. The photo stays on this computer; location
-                metadata is stripped from the saved copy.
+                JPEG, PNG, or WebP up to 25 MB — or MP4, WebM, or MOV video up to 200 MB and
+                10 minutes. Everything stays on this computer; location metadata is stripped
+                from saved photos.
               </p>
               <div className="dropzone-actions">
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-primary wa-cap-big"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <Upload size={16} /> Choose a photo
+                  <Upload size={16} /> Choose a photo or video
                 </button>
                 <button
                   type="button"
@@ -411,7 +521,7 @@ export default function CapturePage() {
                   onClick={() => void startCamera()}
                   disabled={cameraStarting}
                 >
-                  {cameraStarting ? <Loader2 size={16} /> : <Camera size={16} />}
+                  {cameraStarting ? <Loader2 size={16} className="spin" /> : <Camera size={16} />}
                   {cameraStarting ? 'Opening camera…' : 'Use camera'}
                 </button>
               </div>
@@ -421,10 +531,10 @@ export default function CapturePage() {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,.mov"
             onChange={onPick}
             hidden
-            aria-label="Choose a photo to remember"
+            aria-label="Choose a photo or video to remember"
           />
 
           {cameraError ? (
@@ -455,7 +565,7 @@ export default function CapturePage() {
               </h2>
               <ol className="stage-list" aria-live="polite">
                 {stages.map((stage, i) => (
-                  <li key={stage.label} className={`stage-item ${stage.state}`}>
+                  <li key={stage.label} className={`stage-item ${stage.state}`} style={{ animationDelay: `${i * 90}ms` }}>
                     <span className="stage-dot" aria-hidden="true">
                       {stage.state === 'done' ? (
                         <Check size={14} />
@@ -479,11 +589,12 @@ export default function CapturePage() {
                   </div>
                   {detections.length > 0 ? (
                     <ul className="detection-list">
-                      {detections.map((d) => (
+                      {detections.map((d, di) => (
                         <li key={d.id}>
                           <button
                             type="button"
                             className={`detection-row${selectedDet === d.id ? ' selected' : ''}`}
+                            style={{ animationDelay: `${di * 70}ms` }}
                             aria-pressed={selectedDet === d.id}
                             onClick={() => {
                               setSelectedDet(selectedDet === d.id ? null : d.id);
@@ -493,7 +604,15 @@ export default function CapturePage() {
                             <span className="det-label">
                               {prettyLabel(d.display_label || d.class_label)}
                             </span>
-                            <span className="det-conf">{formatConfidence(d.confidence)}</span>
+                            <span className="det-conf">
+                              {d.frame_timestamp_ms != null
+                                ? `at ${formatTimestampMs(d.frame_timestamp_ms)} · `
+                                : ''}
+                              {formatConfidence(d.confidence)}
+                            </span>
+                            <span className="wa-cap-confbar" aria-hidden="true">
+                              <span style={{ width: `${Math.round(d.confidence * 100)}%` }} />
+                            </span>
                           </button>
                         </li>
                       ))}
@@ -510,7 +629,7 @@ export default function CapturePage() {
 
               {(status === 'failed' || status === 'skipped') && (
                 <p className="muted small" style={{ marginTop: 16 }}>
-                  Your photo is safely saved
+                  Your {savedIsVideo ? 'video' : 'photo'} is safely saved
                   {scene.data.processing_error_code
                     ? ` (error: ${scene.data.processing_error_code})`
                     : ''}
@@ -574,11 +693,14 @@ export default function CapturePage() {
                 />
                 <span className="field-hint">Comma-separated. Optional — detection does the heavy lifting.</span>
               </label>
+              <div className="field">
+                <PlacePicker value={placeId} onChange={setPlaceId} disabled={busy} />
+              </div>
 
               {phase === 'uploading' ? (
                 <ol className="stage-list" aria-live="polite">
                   {stages.map((stage, i) => (
-                    <li key={stage.label} className={`stage-item ${stage.state}`}>
+                    <li key={stage.label} className={`stage-item ${stage.state}`} style={{ animationDelay: `${i * 90}ms` }}>
                       <span className="stage-dot" aria-hidden="true">
                         {stage.state === 'done' ? <Check size={14} /> : i + 1}
                       </span>
@@ -590,26 +712,29 @@ export default function CapturePage() {
 
               <button
                 type="submit"
-                className="btn btn-primary btn-lg"
+                className={`btn btn-primary btn-lg${file && !busy ? ' wa-cap-submit--ready' : ''}`}
                 style={{ width: '100%', marginTop: 8 }}
                 disabled={!file || busy || cameraOpen}
               >
-                {phase === 'uploading' ? <Loader2 size={18} /> : <ScanEye size={18} />}
+                {phase === 'uploading' ? <Loader2 size={18} className="spin" /> : <ScanEye size={18} />}
                 {phase === 'uploading' ? 'Saving locally…' : 'Remember this scene'}
               </button>
               {!file ? (
                 <p className="field-hint" style={{ textAlign: 'center' }}>
-                  Add a photo first — cancelling before you save leaves nothing behind.
+                  Add a photo or video first — cancelling before you save leaves nothing behind.
                 </p>
               ) : (
                 <p className="field-hint" style={{ textAlign: 'center' }}>
                   {file.name} · {formatBytes(file.size)}
+                  {fileIsVideo
+                    ? ' · uploading to the local service can take a while for large videos; detection then samples keyframes on this computer.'
+                    : ''}
                 </p>
               )}
             </form>
           )}
         </div>
       </div>
-    </>
+    </div>
   );
 }
