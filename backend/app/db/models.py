@@ -1,4 +1,4 @@
-"""SQLAlchemy models for WHEREABOUTS (schema version 1).
+"""SQLAlchemy models for WHEREABOUTS (schema version 2).
 
 Conventions (frozen contracts):
 
@@ -26,6 +26,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -36,6 +37,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 SCENE_STATUSES = ("pending", "processing", "completed", "failed", "skipped")
 # Job lifecycle mirrors the queue worker's view of a scene.
 JOB_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "skipped")
+# Schema v2: scene media kind and detection provenance.
+MEDIA_TYPES = ("image", "video")
+DETECTION_SOURCES = ("detector", "open_vocab")
 
 
 def new_uuid() -> str:
@@ -51,12 +55,48 @@ def normalize_tag_name(raw: str) -> str:
     return re.sub(r"\s+", " ", raw.strip().lower())
 
 
+def normalize_place_name(raw: str) -> str:
+    """Canonical place key: trimmed, lowercased, single-spaced.
+
+    Place names are unique on this normalized form, so ``"Kitchen"``
+    and ``" kitchen "`` are the same place.
+    """
+    return re.sub(r"\s+", " ", raw.strip().lower())
+
+
 class Base(DeclarativeBase):
     pass
 
 
+
+class Place(Base):
+    """A named physical space scenes can belong to (schema v2).
+
+    ``name`` preserves the user's casing; ``normalized_name`` is the
+    unique case-insensitive key. Deleting a place never deletes its
+    scenes: ``scenes.place_id`` is set to NULL (``ON DELETE SET NULL``).
+    A place is just a label the user assigned — it carries no location
+    coordinates and no claim about objects moving between places.
+    """
+
+    __tablename__ = "places"
+    __table_args__ = (UniqueConstraint("normalized_name", name="uq_places_normalized_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    icon: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    color: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    scenes: Mapped[list["Scene"]] = relationship(back_populates="place")
+
+
 class Scene(Base):
-    """One captured/imported photo and its processing state."""
+    """One captured/imported photo or video and its processing state."""
 
     __tablename__ = "scenes"
     __table_args__ = (
@@ -67,6 +107,9 @@ class Scene(Base):
         Index("ix_scenes_captured_at", "captured_at"),
         Index("ix_scenes_status", "status"),
         Index("ix_scenes_content_sha256", "content_sha256"),
+        CheckConstraint("media_type IN ('image','video')", name="ck_scenes_media_type"),
+        Index("ix_scenes_place_id", "place_id"),
+        Index("ix_scenes_media_type", "media_type"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
@@ -94,6 +137,22 @@ class Scene(Base):
     inference_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
+    # -- schema v2 ------------------------------------------------------
+    media_type: Mapped[str] = mapped_column(String(16), default="image", nullable=False)
+    place_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("places.id", ondelete="SET NULL"), nullable=True
+    )
+    # Video only (NULL for images). video_relpath is relative to the
+    # data directory, like the image relpaths above.
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    video_relpath: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    frame_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    place: Mapped["Place | None"] = relationship(back_populates="scenes")
+    scene_embedding: Mapped["SceneEmbedding | None"] = relationship(
+        back_populates="scene", cascade="all, delete-orphan", passive_deletes=True,
+        uselist=False,
+    )
     detections: Mapped[list["Detection"]] = relationship(
         back_populates="scene",
         cascade="all, delete-orphan",
@@ -131,6 +190,10 @@ class Detection(Base):
         Index("ix_detections_scene_id", "scene_id"),
         Index("ix_detections_class_label", "class_label"),
         Index("ix_detections_display_label", "display_label"),
+        CheckConstraint(
+            "source IN ('detector','open_vocab')", name="ck_detections_source"
+        ),
+        Index("ix_detections_frame_timestamp_ms", "frame_timestamp_ms"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
@@ -149,7 +212,35 @@ class Detection(Base):
     is_user_edited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
+    # -- schema v2 ------------------------------------------------------
+    # Video keyframe time this detection came from (NULL for images).
+    frame_timestamp_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Semantic crop embedding: little-endian float32 vector bytes.
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="detector", nullable=False)
+
     scene: Mapped[Scene] = relationship(back_populates="detections")
+
+
+
+class SceneEmbedding(Base):
+    """Whole-scene semantic embedding (schema v2), one row per scene.
+
+    ``embedding`` is a little-endian float32 vector; ``model_id``
+    records which model produced it so stale vectors can be detected
+    and recomputed. Cascades away with its scene.
+    """
+
+    __tablename__ = "scene_embeddings"
+
+    scene_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("scenes.id", ondelete="CASCADE"), primary_key=True
+    )
+    embedding: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    scene: Mapped[Scene] = relationship(back_populates="scene_embedding")
 
 
 class Tag(Base):
@@ -227,7 +318,7 @@ class Setting(Base):
 
 
 class SchemaMeta(Base):
-    """Bookkeeping rows, e.g. ``schema_version`` -> ``"1"``."""
+    """Bookkeeping rows, e.g. ``schema_version`` -> ``"2"``."""
 
     __tablename__ = "schema_meta"
 
