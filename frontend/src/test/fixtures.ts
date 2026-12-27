@@ -1,4 +1,4 @@
-/** Shared contract-shaped fixtures (docs/CONTRACTS.md). Test-only data. */
+/** Shared API-shaped fixtures (docs/API.md). Test-only data. */
 import type {
   Detection,
   Health,
