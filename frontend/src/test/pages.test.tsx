@@ -1,5 +1,5 @@
 /**
- * Page tests (PRD §37) with the API mocked at the lib/api boundary — the same
+ * Page tests with the API mocked at the lib/api boundary — the same
  * seam every page imports from. Covers: Memories search (results / no-results
  * / unsupported category), Compare caveat visibility + a compare run,
  * Settings reduced-motion toggle, and App primary navigation.
@@ -330,6 +330,7 @@ describe('App navigation', () => {
       ['Overview', '/'],
       ['Capture', '/capture'],
       ['Memories', '/memories'],
+      ['Places', '/places'],
       ['Compare', '/compare'],
       ['Insights', '/insights'],
       ['Settings', '/settings'],
@@ -346,7 +347,7 @@ describe('App navigation', () => {
 
     expect(await screen.findByRole('heading', { name: 'Nothing remembered here' })).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Primary' });
-    expect(within(nav).getAllByRole('link')).toHaveLength(6);
+    expect(within(nav).getAllByRole('link')).toHaveLength(7);
     expect(screen.getByRole('link', { name: 'Back to overview' })).toHaveAttribute('href', '/');
   });
 
