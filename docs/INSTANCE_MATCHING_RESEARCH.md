@@ -3,7 +3,7 @@
 **Status: research proposal. Not implemented.** WHEREABOUTS today
 detects categories only and explicitly never claims two detections are
 the same physical object. This note explores whether that could ever
-change safely. (PRD research track 47.)
+change safely.
 
 ## Problem
 
