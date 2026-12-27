@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WHEREABOUTS performance benchmark (PRD Agents 39/45).
+"""WHEREABOUTS performance benchmark.
 
 Measures, on the machine it runs on, with real code paths only:
 
@@ -67,7 +67,7 @@ BACKEND_DIR = REPO_ROOT / "backend"
 DEFAULT_IMAGE = Path("/tmp/coco_test.jpg")
 DETECTIONS_PER_SCENE = 10
 
-# Stage 0 targets that this script can actually verify (docs/STAGE0_REPORT.md
+# Project targets that this script can actually verify (docs/PERFORMANCE.md
 # section 9). The "<2.5 s shell" target is a frontend/browser metric and is
 # deliberately NOT evaluated here.
 TARGETS = {
