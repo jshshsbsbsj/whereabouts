@@ -1,11 +1,10 @@
 # WHEREABOUTS — Performance (measured)
 
-Owner: Batch B-5 (PRD Agents 39 Performance / 45 Runtime).
 Script: [`scripts/benchmark.py`](../scripts/benchmark.py) — rerun it to
 reproduce or replace every number below; nothing here is estimated.
 
 **Headline:** warm YOLOX-Nano inference and memory are comfortably
-inside the Stage 0 targets. **Search is not**: at 10,000 detection
+inside the project's targets. **Search is not**: at 10,000 detection
 rows it measures ~1.36 s p50 / 2.19–3.18 s p95 against a <300 ms p95
 target, because the current implementation scans every scene and
 detection in Python instead of using the existing DB indexes. That is
@@ -32,24 +31,24 @@ default method).
 
 ## Measurement environment (read this before quoting numbers)
 
-Two full runs, back to back, on the build VM — **not** on Yassin's
-laptop:
+Two full runs, back to back, on a shared build VM — **not** on the
+target laptop:
 
-| | Build VM (measured) | Yassin's laptop (target, unmeasured) |
+| | Build VM (measured) | Target laptop (unmeasured) |
 |---|---|---|
 | CPU | Intel Xeon Platinum 8321HC @ 1.40 GHz, 4 vCPUs visible | Intel i5 13th-gen (integrated graphics only) |
-| RAM | 7,998.8 MiB total; only ~0.5 GiB *available* during the runs (parallel build agents) | 8 GB |
+| RAM | 7,998.8 MiB total; only ~0.5 GiB *available* during the runs (shared VM) | 8 GB |
 | OS | Linux 7.0.0-58-generic x86_64, glibc 2.39 | Windows 11 |
 | Python | CPython 3.12.3 | — |
 | Packages | fastapi 0.168.5, SQLAlchemy 2.1.10, onnxruntime 1.32.0, numpy 2.5.5, Pillow 13.0.0, opencv-python-headless 5.1.0.95 | same pins |
 
 Runs: **Run 1** 2026-12-26T13:30:51Z, **Run 2** 2026-12-26T13:31:52Z
-(15:30/15:31 Cairo). The VM was shared with other build agents
+The VM was shared with other workloads
 (load average ~1.7, memory nearly full), so absolute numbers —
 especially cold startup — are pessimistic and noisy. Where the two
 runs agree (search, compare, inference p50, memory), the figure is
 trustworthy; where they diverge (startup), both are shown. Expect
-Yassin's i5 (higher clocks, no noisy neighbours, but Windows process
+the target laptop's i5 (higher clocks, no noisy neighbours, but Windows process
 and filesystem behaviour) to differ in either direction; re-run the
 script there before treating any number as a product claim.
 
@@ -155,7 +154,7 @@ Loading the model and running inference adds ~60 MiB current RSS
 benchmark harness, TestClient and httpx, so it is an upper bound on
 backend idle memory, not a clean idle measurement.
 
-## Targets vs actual (Stage 0, `docs/STAGE0_REPORT.md` §9)
+## Targets vs actual
 
 | Target | Measured (this VM) | Verdict |
 |---|---|---|
@@ -239,5 +238,86 @@ few hundred detections (~13 ms p50 at 100 rows), noticeable at 1,000
   upload/normalization/annotation, backup/restore, or the tiny model
   variant. Add sections to the script before quoting those.
 
-## Stage 6 fix verification (2026-12-26, lead integration)
+## Search fix verification (2026-12-26)
 Search was optimized with a SQL candidate prefilter (label indexes + metadata/tag LIKE union, `selectinload` for detections/tags) preserving honest-search semantics. Re-ran `scripts/benchmark.py --sizes 10000` on the same VM: **search p50 66.1 ms, p95 121.0 ms @10,000 detections (target <300 ms — MET)**, compare p50 3.8/p95 5.3 ms, warm inference p50 94.6 ms, peak RSS 168.7 MiB. Earlier runs above remain as the before-fix record.
+
+## V2 measurements (2026-12-26)
+
+Script: [`scripts/benchmark_v2.py`](../scripts/benchmark_v2.py) — rerun
+it to reproduce or replace every number below; nothing here is
+estimated. It never downloads weights: missing CLIP/YOLOX files or
+missing ffmpeg are reported as skipped sections.
+
+```bash
+.venv/bin/python scripts/benchmark_v2.py                 # table + JSON
+.venv/bin/python scripts/benchmark_v2.py --runs 20 --json-out bench_v2.json
+```
+
+### Environment and method
+
+Same shared build VM as above (Intel Xeon Platinum 8321HC @ 1.40 GHz,
+4 vCPUs, ~8 GB RAM, Linux 7.0.0-58-generic, CPython 3.12.3,
+onnxruntime 1.32.0, ffmpeg 9.1) — **not** the target Windows laptop.
+Two runs back to back, 2026-12-26T14:18:53Z and 14:19:19Z, while
+other workloads were running on the shared VM (load average ~1.5, ~0.9 GB RAM
+available), so treat absolute numbers as contended upper bounds,
+especially p95/max. Test image: `/tmp/coco_test.jpg`, 640×480 (the
+same cat/dog photo as the v1 runs). Warm iterations n=10 per model
+measurement; video n=5. Percentiles: linear interpolation.
+
+- **Semantic:** real CLIP weights in `data/models/` via
+  `SemanticEmbedder`; cold = load both ONNX sessions + tokenizer +
+  first `embed_image`; warm `embed_image` on the test photo and warm
+  `embed_text("a blue notebook on a desk")`.
+- **YOLOX variants:** real weights via `YoloxProvider.detect`,
+  confidence 0.35; nano/tiny at 416 px, small at its fixed 640 px
+  input. Cold = session load only (ORT already imported by the
+  semantic section, so cold-load here is *not* comparable to the v1
+  cold-load figure which included the ORT import).
+- **Video:** generated clip (ffmpeg lavfi `testsrc2`, 640×480, 10 fps,
+  10 s, libx264, 620,440 bytes; generation ~1.4–1.7 s, excluded),
+  then `probe_video` and `extract_keyframes` from
+  `app.imaging.video`. Note honestly: the scene-change ffmpeg pass
+  logged `video_extract_pass_failed … returncode=234` on every
+  extraction of this synthetic clip; the interval pass succeeded and
+  produced the 10 frames below. Flagged for the video owner — real
+  camera footage may behave differently, and extraction time here is
+  therefore the fallback path's time.
+
+### Results (Run 1 / Run 2)
+
+| Measurement | Cold / first | Warm p50 | Warm p95 | Warm min–max |
+|---|---:|---:|---:|---:|
+| CLIP `embed_image` (n=10) | 1,393 / 1,186 ms (load + first) | **191 / 193 ms** | 288 / 261 ms | 121–292 / 121–291 ms |
+| CLIP `embed_text` (n=10) | — | **18 / 12 ms** | 85 / 76 ms | 6–89 / 8–76 ms |
+| YOLOX-Nano detect 416 px (n=10) | 96 / 113 ms cold, 102 / 146 ms first | **91 / 107 ms** | 133 / 198 ms | 28–162 / 21–211 ms |
+| YOLOX-Tiny detect 416 px (n=10) | 222 / 306 ms cold, 362 / 216 ms first | **192 / 197 ms** | 410 / 309 ms | 121–479 / 189–314 ms |
+| YOLOX-Small detect 640 px (n=10) | 264 / 152 ms cold, 528 / 710 ms first | **853 / 915 ms** | 1,204 / 1,219 ms | 524–1,304 / 527–1,235 ms |
+| Video `probe_video` (n=5) | — | 77 / 84 ms | 95 / — ms | 70–98 / — ms |
+| Video `extract_keyframes`, 10 s clip → 10 frames (n=5) | — | **567 / 585 ms** | 603 / 797 ms | 494–611 / — ms |
+
+Peak process RSS across the whole V2 benchmark: **324 / 328 MiB**
+(CLIP resident dominates; RSS after the semantic section alone was
+~307 MiB). Detections on the test photo at conf 0.35: nano 4
+(cat 0.75/0.72, bed 0.56, couch 0.39), tiny 5 (adds remote 0.54;
+cats 0.89/0.81), small 5 (cats 0.93/0.92, remote 0.64 ×2, bed 0.58) —
+one photo, illustrative of the speed/accuracy ordering only, not an
+accuracy benchmark. CLIP cosine of the test photo vs "a blue notebook
+on a desk" was 0.1851 (a similarity score, not a probability).
+
+### Reading these numbers
+
+- Ingest cost per photo grows by roughly one CLIP image embedding
+  (~0.2 s) when semantic search is installed, plus ~0.2 s per
+  detection crop if crops are embedded. A free-text search query adds
+  one text embedding (tens of ms) plus a brute-force cosine scan over
+  stored vectors (not measured here — depends on library size).
+- Small is ~8–9× slower than Nano warm on this VM and still ~1 s p50;
+  on the target i5 laptop all variants should be re-measured before
+  quoting. Video keyframe extraction for a 10 s clip is sub-second,
+  but per-keyframe detection dominates real video ingest (up to 60
+  frames × per-frame detect time) — budget accordingly; that combined
+  path was not measured here.
+- Contention caveat stands: parallel agents, shared vCPUs, nearly-full
+  RAM. p50s agreed well across the two runs; p95/max did not and
+  should not be quoted as product claims.
