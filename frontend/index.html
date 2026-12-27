@@ -2,14 +2,83 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="WHEREABOUTS — a local-first visual memory for your everyday spaces." />
-    <meta name="theme-color" content="#f7f5f0" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314202e'/%3E%3Ccircle cx='16' cy='16' r='6' fill='none' stroke='%239be15d' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='1.8' fill='%237fd4e8'/%3E%3C/svg%3E" />
-    <title>WHEREABOUTS — Your visual memory</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="WHEREABOUTS — Your world, remembered. A local-first memory atlas for your everyday spaces. No cloud, no telemetry." />
+    <meta name="theme-color" content="#f7f1e3" />
+    <meta name="color-scheme" content="light" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="WHEREABOUTS" />
+    <title>WHEREABOUTS — Your world, remembered.</title>
+    <style>
+      /* Pre-boot splash: Memory Atlas paper + red pin lockup, no white flash. */
+      html { background: #f7f1e3; }
+      body { margin: 0; }
+      #boot {
+        min-height: 100dvh; display: grid; place-items: center; overflow: hidden;
+        background:
+          radial-gradient(760px 430px at 84% -10%, rgba(255, 252, 240, 0.95), transparent 62%),
+          radial-gradient(680px 420px at 6% 108%, rgba(231, 217, 188, 0.85), transparent 60%),
+          linear-gradient(180deg, #faf3e2, #f7f1e3 55%, #f3ead6);
+        font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+        color: #132338;
+      }
+      #boot .boot-inner { text-align: center; padding: 24px; position: relative; }
+      #boot .boot-tape {
+        position: absolute; top: -6px; left: 50%;
+        width: 104px; height: 27px;
+        transform: translateX(-50%) rotate(-3deg);
+        background: repeating-linear-gradient(90deg, rgba(255,255,255,0.18) 0 6px, transparent 6px 12px), rgba(216, 201, 163, 0.8);
+        box-shadow: 0 2px 6px rgba(90, 70, 35, 0.2);
+      }
+      #boot img {
+        width: 112px; height: 112px; margin-top: 18px;
+        filter: drop-shadow(0 18px 30px rgba(185, 15, 20, 0.32));
+      }
+      #boot h1 {
+        margin: 18px 0 0; font-size: 34px; font-weight: 700;
+        letter-spacing: 0.05em; line-height: 1.08;
+      }
+      #boot p { margin: 8px 0 0; font-size: 19px; color: #33475f; }
+      #boot .boot-thread { display: block; margin: 7px auto 0; width: 190px; height: 8px; }
+      #boot .boot-thread path { stroke-dasharray: 100; }
+      #boot .boot-note {
+        margin-top: 26px; font-size: 15px; color: #d9231f;
+        font-family: "Segoe Script", "Bradley Hand", cursive;
+        transform: rotate(-2deg);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #boot img { animation: boot-drop 720ms cubic-bezier(0.34, 1.56, 0.4, 1) both, boot-float 3.6s ease-in-out 800ms infinite alternate; }
+        #boot h1, #boot p, #boot .boot-note { animation: boot-rise 620ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+        #boot p { animation-delay: 130ms; }
+        #boot .boot-note { animation-delay: 320ms; }
+        #boot .boot-thread path { animation: boot-draw 900ms cubic-bezier(0.16, 1, 0.3, 1) 300ms both; }
+        @keyframes boot-drop { 0% { transform: translateY(-26px) scale(0.8); opacity: 0; } 62% { transform: translateY(4px) scale(1.04, 0.94); opacity: 1; } 100% { transform: none; opacity: 1; } }
+        @keyframes boot-float { from { transform: translateY(-4px) rotate(-1.6deg); } to { transform: translateY(5px) rotate(1.6deg); } }
+        @keyframes boot-rise { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+        @keyframes boot-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot" aria-hidden="true">
+        <div class="boot-inner">
+          <div class="boot-tape"></div>
+          <img src="/logo.svg" alt="" />
+          <h1>WHEREABOUTS</h1>
+          <p>Your world, remembered.</p>
+          <svg class="boot-thread" viewBox="0 0 190 8" preserveAspectRatio="none">
+            <path d="M3 5.4C52 1.8 132 1.4 187 4" fill="none" stroke="#d9231f" stroke-width="2.4" stroke-linecap="round" pathLength="100" />
+          </svg>
+          <div class="boot-note">never wonder again</div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
