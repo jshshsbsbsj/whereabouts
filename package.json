@@ -13,5 +13,5 @@
     "test:frontend": "npm --prefix frontend test",
     "typecheck": "npm --prefix frontend run typecheck"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
