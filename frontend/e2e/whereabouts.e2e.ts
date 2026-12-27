@@ -1,11 +1,11 @@
 /**
- * WHEREABOUTS E2E smoke specs (PRD §38).
+ * WHEREABOUTS E2E smoke specs.
  *
  * NOT executed in Batch B-2: @playwright/test is not installed and no
  * browsers were downloaded (see playwright.config.ts header for run steps).
  *
  * Every /api/v1 call is mocked with page.route using contract-shaped
- * fixtures (docs/CONTRACTS.md), so the suite needs only the Vite dev
+ * fixtures (docs/API.md), so the suite needs only the Vite dev
  * server — no backend and no model weights. Selectors are role/label
  * based, matching the accessibility contract the unit tests assert.
  */
