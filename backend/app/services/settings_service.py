@@ -1,4 +1,4 @@
-"""Persisted user settings (PRD Agent 34 lifecycle/settings).
+"""Persisted user settings.
 
 Stored one row per key in the ``settings`` table, value JSON-encoded
 (``app.db.models.Setting``).  Defaults are the frozen contract values;
@@ -20,6 +20,9 @@ from . import api_error, open_session
 
 __all__ = [
     "DEFAULT_SETTINGS",
+    "resolve_embedder",
+    "embedder_ready",
+    "semantic_active",
     "get_settings_dict",
     "get_all_settings",
     "load_settings",
@@ -32,6 +35,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "confidence_threshold": 0.35,
     "inference_size": 416,
     "model_variant": "nano",
+    # Default ON, but semantic search/embedding is only *active* when
+    # the CLIP model is installed and ready (see semantic_active);
+    # until then this toggle has no effect and nothing is downloaded.
+    "semantic_enabled": True,
     "theme": "light",
     "reduced_motion": False,
     "max_upload_mb": 25,
@@ -60,8 +67,12 @@ def _coerce(key: str, value: Any) -> Any:
             raise bad("inference_size must be one of 320, 416, 512, 640.")
         return ivalue
     if key == "model_variant":
-        if value not in ("nano", "tiny"):
-            raise bad("model_variant must be 'nano' or 'tiny'.")
+        if value not in ("nano", "tiny", "small"):
+            raise bad("model_variant must be 'nano', 'tiny' or 'small'.")
+        return value
+    if key == "semantic_enabled":
+        if not isinstance(value, bool):
+            raise bad("semantic_enabled must be true or false.")
         return value
     if key == "theme":
         if value not in ("light", "dark"):
@@ -206,3 +217,72 @@ def _switch_provider_variant(state: Any, variant: str) -> None:
         state.provider = build_provider(state.config, state.paths, variant=variant)
     except Exception:
         pass  # persisted setting still applies on next startup
+
+
+# ---------------------------------------------------------------------------
+# Semantic embedder access (V2)
+#
+# The embedder object lives on ``app.state.semantic_embedder`` (set by
+# main) and is mirrored onto AppState by the routes layer as
+# ``state.semantic_embedder``; a zero-arg ``semantic_getter`` /
+# ``embedder_getter`` callable is also honoured.  It is deliberately
+# not an AppState field (that dataclass is owned elsewhere), so all
+# access goes through these helpers.
+# ---------------------------------------------------------------------------
+
+def resolve_embedder(state: Any) -> Any:
+    """Return the semantic embedder attached to ``state``, or None."""
+    embedder = getattr(state, "semantic_embedder", None)
+    if embedder is not None:
+        return embedder
+    for name in ("semantic_getter", "embedder_getter"):
+        getter = getattr(state, name, None)
+        if callable(getter):
+            try:
+                embedder = getter()
+            except Exception:
+                embedder = None
+            if embedder is not None:
+                return embedder
+    return None
+
+
+def embedder_ready(embedder: Any) -> bool:
+    """True when the embedder reports ready (or has no health check).
+
+    A test double with only embed_image/embed_text counts as ready;
+    the real SemanticEmbedder reports ``not_installed`` until its
+    weights are downloaded, which keeps semantic features honestly
+    inactive before the explicit install step.
+    """
+    if embedder is None:
+        return False
+    health = getattr(embedder, "health", None)
+    if not callable(health):
+        return callable(getattr(embedder, "embed_text", None))
+    try:
+        result = health()
+    except Exception:
+        return False
+    state_value = result.get("state") if isinstance(result, dict) \
+        else getattr(result, "state", None)
+    return state_value == "ready"
+
+
+def semantic_active(state: Any) -> Any:
+    """Return the embedder if semantic features are on *and* ready.
+
+    ``semantic_enabled`` defaults to True, but activation also
+    requires the model to be installed/ready, so a fresh install
+    behaves exactly like v1 until the user installs the semantic
+    model.  Returns ``None`` when inactive (disabled, absent, or
+    not installed) — callers must then not fabricate semantic hits.
+    """
+    try:
+        settings = get_settings_dict(state)
+    except Exception:
+        settings = dict(DEFAULT_SETTINGS)
+    if not settings.get("semantic_enabled", True):
+        return None
+    embedder = resolve_embedder(state)
+    return embedder if embedder_ready(embedder) else None
