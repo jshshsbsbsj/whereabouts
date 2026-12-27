@@ -1,7 +1,12 @@
-/** Types mirroring docs/CONTRACTS.md (frozen API, /api/v1). */
+/** Types mirroring the API in docs/API.md (/api/v1). */
 
 export type ModelState = 'ready' | 'not_installed' | 'loading' | 'error';
 export type SceneStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'skipped';
+/** V2 additions. */
+export type ModelVariant = 'nano' | 'tiny' | 'small';
+export type MediaType = 'image' | 'video';
+export type MatchKind = 'category' | 'semantic' | 'open_vocab';
+export type SemanticState = 'ready' | 'not_installed' | 'error';
 
 export interface Health {
   status: string;
@@ -19,6 +24,15 @@ export interface SystemInfo {
   categories: string[];
 }
 
+export interface ModelVariantOption {
+  variant: ModelVariant;
+  name?: string;
+  download_size_mb?: number | null;
+  /** Honest speed/accuracy note from the backend, when provided. */
+  note?: string;
+  installed?: boolean;
+}
+
 export interface ModelStatus {
   provider_id: string;
   name: string;
@@ -26,6 +40,9 @@ export interface ModelStatus {
   detail: string;
   download_size_mb: number;
   license: string;
+  /** V2: currently selected variant and the options on offer. */
+  variant?: ModelVariant;
+  variants?: ModelVariantOption[];
 }
 
 export interface SceneSummary {
@@ -43,6 +60,12 @@ export interface SceneSummary {
   provider_id: string;
   model_name: string;
   is_demo: boolean;
+  /** V2 fields. Optional so v1 payloads/fixtures stay valid; v2 backend always sends them. */
+  media_type?: MediaType;
+  place_id?: string | null;
+  place_name?: string | null;
+  duration_ms?: number | null;
+  frame_count?: number;
 }
 
 export interface Detection {
@@ -58,12 +81,22 @@ export interface Detection {
   y2: number;
   is_hidden: boolean;
   is_user_edited: boolean;
+  /** V2: keyframe time for video detections; null/absent for still photos. */
+  frame_timestamp_ms?: number | null;
+  source?: 'detector' | 'open_vocab';
+}
+
+export interface SceneFrame {
+  timestamp_ms: number;
+  detection_count: number;
 }
 
 export interface SceneDetail extends SceneSummary {
   detections: Detection[];
   processing_error_code: string | null;
   inference_ms: number | null;
+  /** V2: sampled keyframes for video scenes (empty/absent for photos). */
+  frames?: SceneFrame[];
 }
 
 export interface SceneList {
@@ -87,18 +120,28 @@ export interface CreateSceneInput {
   note?: string;
   tags?: string[];
   capturedAt?: string;
+  /** V2: assign the new scene (photo or video) to a place. */
+  placeId?: string | null;
 }
 
 export interface UpdateSceneInput {
   title?: string;
   note?: string;
   tags?: string[];
+  /** V2: place assignment; null unassigns. */
+  place_id?: string | null;
 }
 
 export interface SearchItem {
   scene: SceneSummary;
   detection: Detection | null;
   match_reason: string;
+  /** V2 free-text search. Semantic hits say so in match_reason
+      ("visually similar to ...") and never claim object identity. */
+  match_kind?: MatchKind;
+  score?: number | null;
+  /** V2: for video hits, where in the clip the match was detected. */
+  timestamp_ms?: number | null;
 }
 
 export interface SearchResult {
@@ -169,7 +212,9 @@ export interface InsightsSummary {
 export interface Settings {
   confidence_threshold: number;
   inference_size: number;
-  model_variant: 'nano' | 'tiny';
+  model_variant: ModelVariant;
+  /** V2: semantic (free-text similarity) search on/off. Optional for v1 payloads. */
+  semantic_enabled?: boolean;
   theme: 'light';
   reduced_motion: boolean;
   max_upload_mb: number;
@@ -189,4 +234,70 @@ export interface BackupRestore {
 
 export interface ApiErrorBody {
   error: { code: string; message: string };
+}
+
+/* ---- V2: places -------------------------------------------------------- */
+
+export interface Place {
+  id: string;
+  name: string;
+  icon: string | null;
+  color: string | null;
+  scene_count: number;
+  last_scene_at: string | null;
+  created_at: string;
+}
+
+export interface PlaceList {
+  items: Place[];
+}
+
+export interface CreatePlaceInput {
+  name: string;
+  icon?: string | null;
+  color?: string | null;
+}
+
+export type UpdatePlaceInput = Partial<CreatePlaceInput>;
+
+export interface PlacePresence {
+  label: string;
+  last_seen_at: string;
+  scene_count: number;
+  total_detections: number;
+}
+
+/** Category-level only: a category appearing/vanishing is not proof that a
+    specific physical item moved. `caveat` carries that wording from the API. */
+export interface ChangeEvent {
+  label: string;
+  kind: 'appeared' | 'not_detected_since' | 'returned';
+  at: string;
+  scene_id: string;
+  caveat: string;
+}
+
+export interface PlaceSuggestion {
+  kind: string;
+  label: string;
+  message: string;
+  last_seen_at: string | null;
+}
+
+export interface PlaceDetail extends Place {
+  latest_scene: SceneSummary | null;
+  presence: PlacePresence[];
+  changes: ChangeEvent[];
+  suggestions: PlaceSuggestion[];
+}
+
+/* ---- V2: semantic (free-text similarity) model ------------------------- */
+
+export interface SemanticStatus {
+  state: SemanticState;
+  model_id: string;
+  name: string;
+  license: string;
+  download_size_mb: number;
+  detail: string;
 }
