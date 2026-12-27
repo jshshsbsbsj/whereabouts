@@ -5,10 +5,9 @@ Weights: official Megvii-BaseDetection YOLOX release ``0.1.1rc0``
 downloaded only on explicit user action via :meth:`YoloxProvider.install`
 and verified before being moved into place:
 
-- ``nano``: pinned SHA-256 (verified 2026-12-26).
-- ``tiny``: no checksum is pinned here rather than guessing one; the
-  download must exceed 1 MB and load as a valid ONNX session before it
-  is accepted. See docs/MODEL_SELECTION.md / MODEL_LICENSES.md.
+- ``nano`` / ``tiny`` / ``small``: pinned SHA-256 (verified
+  2026-12-26); the download must also exceed 1 MB. See
+  docs/MODEL_SELECTION.md / MODEL_LICENSES.md.
 
 Pre/post-processing follows the reference YOLOX demo exactly:
 letterbox to a square ``inference_size`` canvas padded with grey 114,
@@ -58,6 +57,8 @@ class _Variant:
     url: str
     download_size_mb: float
     sha256: str | None  # None = not pinned; verified by size + ONNX load
+    name: str = ""
+    note: str = ""  # honest speed/accuracy note for /model/status
 
 
 VARIANTS: dict[str, _Variant] = {
@@ -68,12 +69,28 @@ VARIANTS: dict[str, _Variant] = {
         sha256=(
             "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d"
         ),
+        name="YOLOX-Nano",
+        note="Fastest (~25.8 mAP); best for older laptops, least accurate.",
     ),
     "tiny": _Variant(
         filename="yolox_tiny.onnx",
         url=f"{_RELEASE_BASE}/yolox_tiny.onnx",
-        download_size_mb=20.0,
-        sha256=None,
+        download_size_mb=20.1,
+        sha256=(
+            "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"
+        ),
+        name="YOLOX-Tiny",
+        note="Balanced speed and accuracy; noticeably slower than Nano.",
+    ),
+    "small": _Variant(
+        filename="yolox_s.onnx",
+        url=f"{_RELEASE_BASE}/yolox_s.onnx",
+        download_size_mb=35.9,
+        sha256=(
+            "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
+        ),
+        name="YOLOX-Small",
+        note="Most accurate of the three, and the slowest on CPU.",
     ),
 }
 
@@ -82,6 +99,11 @@ def _resolve_models_dir(paths: Any) -> Path:
     """Accept a DataPaths-like object, a data root, or a models dir."""
     if paths is None:
         return Path("data") / "models"
+    # Path/str first: Path has a ``.root`` attribute ("/"), so checking
+    # ``getattr(paths, "root")`` first would resolve to "/models".
+    if isinstance(paths, (str, Path)):
+        path = Path(paths)
+        return path if path.name == "models" else path / "models"
     models = getattr(paths, "models", None)
     if models is not None:
         return Path(models)
@@ -211,7 +233,7 @@ def decode_outputs(
 
 
 class YoloxProvider:
-    """YOLOX-Nano/Tiny via ONNX Runtime on CPU. Model loads once, lazily."""
+    """YOLOX-Nano/Tiny/Small via ONNX Runtime on CPU. Loads once, lazily."""
 
     provider_id = "yolox"
     license = "Apache-2.0"
@@ -326,8 +348,8 @@ class YoloxProvider:
         """Download + verify weights for ``variant`` (default: current).
 
         Explicit user action only. The download lands in a temp file in
-        the models directory, is verified (pinned SHA-256 for nano;
-        size + ONNX load for tiny), then atomically moved into place.
+        the models directory, is verified (pinned SHA-256 + size; ONNX
+        load for any unpinned variant), then atomically moved into place.
         On any failure the temp file is removed and existing weights
         are left untouched.
         """
@@ -385,7 +407,8 @@ class YoloxProvider:
         if meta.sha256 is not None:
             return _sha256_file(path) == meta.sha256
         # No pinned checksum for this variant (never guess one):
-        # accept only if ONNX Runtime can actually load it.
+        # accept only if ONNX Runtime can actually load it. (All three
+        # shipped variants are pinned; this is a defensive fallback.)
         try:
             self._make_session(path)
         except Exception:
