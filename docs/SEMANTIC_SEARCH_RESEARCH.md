@@ -2,7 +2,7 @@
 
 **Status: research proposal. Not implemented.** Nothing in this document
 is a shipped feature or a promise. It exists so a future decision is
-made with eyes open. (PRD research track 46.)
+made with eyes open.
 
 ## Problem
 
