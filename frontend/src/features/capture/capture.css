@@ -1,0 +1,310 @@
+/* WHEREABOUTS D3 — Capture, MEMORY ATLAS edition.
+   Paper Cream + Ink Navy + Thread Red. Viewfinder framing, red scanning
+   thread, detection boxes drawing in, FOUND stamp into the result.
+   Self-contained vars with fallbacks for the pivoting D1 shell. */
+.wa-capture {
+  --paper: var(--paper-cream, #f7f1e3);
+  --paper-deep: var(--paper-deep, #efe4cd);
+  --card: var(--paper-card, #fffdf6);
+  --ink-navy: #132338;
+  --ink-soft: #3d4f68;
+  --ink-muted: #6b7a8d;
+  --thread: var(--thread-red, #d9231f);
+  --thread-deep: #b01a17;
+  --tape: rgba(214, 196, 140, 0.75);
+  --serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --hand: "Segoe Script", "Bradley Hand", "Comic Sans MS", cursive;
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-paper: 0 1px 2px rgba(19,35,56,0.08), 0 10px 24px -12px rgba(19,35,56,0.28), 0 26px 48px -24px rgba(19,35,56,0.35);
+  color: var(--ink-navy);
+  animation: wa-cap-rise 0.45s var(--ease) both;
+}
+@keyframes wa-cap-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes wa-cap-pop { from { opacity: 0; transform: scale(0.96) translateY(12px) rotate(-0.6deg); } to { opacity: 1; transform: none; } }
+@keyframes wa-cap-bob { 0%,100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-5px) rotate(3deg); } }
+@keyframes wa-cap-thread { to { stroke-dashoffset: 0; } }
+@keyframes wa-cap-stamp { 0% { opacity: 0; transform: rotate(-16deg) scale(2); } 60% { opacity: 1; transform: rotate(-8deg) scale(0.92); } 100% { opacity: 1; transform: rotate(-9deg) scale(1); } }
+@keyframes wa-cap-grow { from { width: 0; } }
+@keyframes wa-cap-spin { to { transform: rotate(360deg); } }
+
+/* ---- Hero: atlas title page ---- */
+.wa-cap-hero {
+  position: relative; overflow: hidden; border-radius: 10px;
+  padding: clamp(24px, 4vw, 42px); margin-bottom: 24px;
+  border: 1.5px solid rgba(19,35,56,0.22); box-shadow: var(--shadow-paper);
+  background:
+    repeating-radial-gradient(circle at 92% -14%, transparent 0 24px, rgba(19,35,56,0.06) 24px 25px),
+    repeating-radial-gradient(circle at -8% 118%, transparent 0 30px, rgba(217,35,31,0.05) 30px 31px),
+    linear-gradient(155deg, #fbf6ea, var(--paper) 58%, var(--paper-deep));
+}
+.wa-cap-hero::before {
+  content: ""; position: absolute; top: -14px; right: 9%; width: 150px; height: 34px;
+  background: repeating-linear-gradient(45deg, var(--tape) 0 8px, rgba(214,196,140,0.55) 8px 16px);
+  transform: rotate(4deg); box-shadow: 0 3px 8px rgba(19,35,56,0.14); opacity: 0.9;
+}
+.wa-capture .eyebrow {
+  display: inline-flex; margin: 0 0 12px; padding: 5px 12px;
+  font-size: 11.5px; font-weight: 800; letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--thread); border: 1.5px solid var(--thread); border-radius: 3px; transform: rotate(-1.2deg);
+  background: rgba(255,253,246,0.7);
+}
+.wa-capture .page-title {
+  margin: 0 0 10px; font-family: var(--serif); font-weight: 700;
+  font-size: clamp(2.2rem, 5.2vw, 3.5rem); line-height: 1.04; letter-spacing: -0.01em; color: var(--ink-navy);
+}
+.wa-cap-title-grad { color: var(--thread); font-style: italic; }
+.wa-cap-underline { display: block; width: min(340px, 70%); height: 10px; margin: 2px 0 14px; }
+.wa-cap-underline path { stroke: var(--thread); stroke-width: 3.2; fill: none; stroke-linecap: round; stroke-dasharray: 360; stroke-dashoffset: 360; animation: wa-cap-thread 0.9s var(--ease) 0.25s forwards; }
+.wa-capture .lede { margin: 0; max-width: 62ch; color: var(--ink-soft); font-size: 15.5px; line-height: 1.65; }
+.wa-cap-slogan { margin-top: 16px; display: flex; align-items: center; gap: 11px; font-family: var(--serif); font-style: italic; font-size: 17.5px; color: var(--ink-navy); }
+.wa-cap-slogan .wa-logo { animation: wa-cap-bob 3.2s ease-in-out infinite; }
+.wa-cap-hand { font-family: var(--hand); color: var(--thread); font-size: 19px; transform: rotate(-1.5deg); display: inline-block; }
+.wa-cap-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px; align-items: center; }
+.wa-cap-pill {
+  padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 760; color: var(--ink-navy);
+  background: var(--card); border: 1.5px dashed rgba(19,35,56,0.4);
+}
+
+/* ---- Layout / field-note card ---- */
+.wa-capture .capture-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 900px) { .wa-capture .capture-grid { grid-template-columns: minmax(0, 1fr); } }
+.wa-capture .card {
+  position: relative; border-radius: 8px; padding: clamp(19px, 3vw, 27px);
+  background: var(--card); border: 1.5px solid rgba(19,35,56,0.2); box-shadow: var(--shadow-paper);
+}
+.wa-capture .card::before {
+  content: ""; position: absolute; top: -12px; left: 34px; width: 104px; height: 26px;
+  background: repeating-linear-gradient(45deg, var(--tape) 0 8px, rgba(214,196,140,0.5) 8px 16px);
+  transform: rotate(-3deg); box-shadow: 0 3px 7px rgba(19,35,56,0.13); opacity: 0.85; pointer-events: none;
+}
+.wa-capture .section-title { font-family: var(--serif); font-size: 22px; font-weight: 700; color: var(--ink-navy); }
+.wa-capture .field { display: block; margin-bottom: 16px; }
+.wa-capture .field-label { display: block; font-size: 12.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 7px; }
+.wa-capture .input, .wa-capture .textarea {
+  width: 100%; min-height: 47px; padding: 11px 14px; border-radius: 6px; font: inherit; color: var(--ink-navy);
+  background: #fffef9; border: 1.5px solid rgba(19,35,56,0.35);
+  transition: border-color 180ms, box-shadow 180ms, transform 180ms var(--spring);
+}
+.wa-capture .textarea { min-height: 84px; resize: vertical; }
+.wa-capture .input:focus, .wa-capture .textarea:focus {
+  outline: none; border-color: var(--thread); transform: translateY(-1px);
+  box-shadow: 0 0 0 4px rgba(217,35,31,0.15);
+}
+.wa-capture .field-hint { display: block; margin-top: 7px; font-size: 12.5px; color: var(--ink-muted); }
+.wa-capture .muted { color: var(--ink-muted); }
+.wa-capture .small { font-size: 13.5px; line-height: 1.6; }
+
+/* ---- Buttons ---- */
+.wa-capture .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 47px; padding: 11px 22px; border-radius: 999px; font: inherit; font-weight: 800;
+  cursor: pointer; text-decoration: none; border: 2px solid var(--ink-navy);
+  transition: transform 230ms var(--spring), background 180ms, color 180ms, box-shadow 230ms;
+}
+.wa-capture .btn:hover:not(:disabled) { transform: translateY(-2px) rotate(-0.6deg) scale(1.02); }
+.wa-capture .btn:active:not(:disabled) { transform: scale(0.96); }
+.wa-capture .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.wa-capture .btn-primary { color: #fff8ea; background: var(--ink-navy); box-shadow: 0 13px 26px -13px rgba(19,35,56,0.8); }
+.wa-capture .btn-primary:hover:not(:disabled) { background: var(--thread); border-color: var(--thread); box-shadow: 0 16px 32px -14px rgba(217,35,31,0.8); }
+.wa-capture .btn-ghost { background: transparent; color: var(--ink-navy); }
+.wa-capture .btn-ghost:hover:not(:disabled) { background: var(--paper); border-color: var(--thread); color: var(--thread); }
+.wa-capture .btn-sm { min-height: 41px; padding: 8px 16px; font-size: 13.5px; }
+.wa-capture .btn-lg { min-height: 57px; font-size: 16.5px; }
+.wa-cap-submit--ready { animation: wa-cap-ready 1.8s ease-in-out infinite; }
+@keyframes wa-cap-ready {
+  0%,100% { box-shadow: 0 13px 26px -13px rgba(19,35,56,0.8), 0 0 0 0 rgba(217,35,31,0.4); }
+  50% { box-shadow: 0 16px 32px -13px rgba(217,35,31,0.7), 0 0 0 10px rgba(217,35,31,0); }
+}
+
+/* ---- Viewfinder dropzone ---- */
+.wa-capture .dropzone {
+  position: relative; text-align: center; border-radius: 8px;
+  padding: clamp(38px, 6vw, 58px) clamp(22px, 4vw, 46px);
+  border: 2px dashed rgba(19,35,56,0.45); box-shadow: var(--shadow-paper);
+  background:
+    repeating-radial-gradient(circle at 90% -12%, transparent 0 26px, rgba(19,35,56,0.05) 26px 27px),
+    linear-gradient(160deg, #fbf6ea, var(--paper) 60%, var(--paper-deep));
+  transition: transform 280ms var(--spring), border-color 200ms, box-shadow 280ms var(--ease), background 200ms;
+}
+.wa-capture .dropzone:hover { transform: translateY(-3px) rotate(-0.3deg); border-color: var(--thread); }
+.wa-capture .dropzone.dragging {
+  transform: scale(1.02) rotate(-0.4deg); border-color: var(--thread); border-style: solid;
+  background: linear-gradient(160deg, #fdf3e3, #fbe9d9);
+  box-shadow: 0 0 0 6px rgba(217,35,31,0.18), 0 30px 54px -24px rgba(217,35,31,0.55);
+}
+/* viewfinder corner guides */
+.wa-cap-corner { position: absolute; width: 34px; height: 34px; pointer-events: none; z-index: 3; }
+.wa-cap-corner::before, .wa-cap-corner::after { content: ""; position: absolute; background: var(--ink-navy); border-radius: 3px; }
+.wa-cap-corner::before { width: 100%; height: 5px; }
+.wa-cap-corner::after { width: 5px; height: 100%; }
+.wa-cap-corner--tl { top: 14px; left: 14px; }
+.wa-cap-corner--tr { top: 14px; right: 14px; transform: scaleX(-1); }
+.wa-cap-corner--bl { bottom: 14px; left: 14px; transform: scaleY(-1); }
+.wa-cap-corner--br { bottom: 14px; right: 14px; transform: scale(-1, -1); }
+.wa-capture .dropzone.dragging .wa-cap-corner::before,
+.wa-capture .dropzone.dragging .wa-cap-corner::after { background: var(--thread); }
+.wa-capture .dropzone h3 { margin: 18px 0 8px; font-family: var(--serif); font-size: clamp(1.45rem, 3vw, 1.9rem); font-weight: 700; color: var(--ink-navy); }
+.wa-capture .dropzone p { margin: 0 auto 24px; max-width: 46ch; color: var(--ink-soft); line-height: 1.65; }
+.wa-capture .dropzone .empty-icon {
+  display: grid; place-items: center; width: 78px; height: 78px; margin: 0 auto; color: #fff8ea;
+  border-radius: 50% 50% 50% 8px; transform: rotate(-45deg);
+  background: var(--thread); border: 3px solid var(--card);
+  box-shadow: 0 18px 32px -14px rgba(217,35,31,0.85);
+  animation: wa-cap-pin-bob 2.8s ease-in-out infinite;
+}
+.wa-capture .dropzone .empty-icon svg { transform: rotate(45deg); }
+@keyframes wa-cap-pin-bob { 0%,100% { transform: rotate(-45deg) translate(0, 0); } 50% { transform: rotate(-45deg) translate(4px, -4px); } }
+.wa-capture .dropzone-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; align-items: center; }
+.wa-cap-big { position: relative; min-height: 61px !important; padding: 15px 32px !important; font-size: 16.5px; }
+.wa-cap-big::before, .wa-cap-big::after {
+  content: ""; position: absolute; inset: 0; border-radius: 999px; pointer-events: none;
+  border: 2px dashed rgba(217,35,31,0.65); animation: wa-cap-pulse 2s var(--ease) infinite;
+}
+.wa-cap-big::after { animation-delay: 0.65s; border-color: rgba(19,35,56,0.45); }
+@keyframes wa-cap-pulse { 0% { transform: scale(1); opacity: 0.9; } 70%, 100% { transform: scale(1.15, 1.42); opacity: 0; } }
+
+/* ---- Polaroid preview / camera / result ---- */
+.wa-capture .preview-wrap, .wa-capture .camera-view, .wa-cap-stage {
+  position: relative; border-radius: 4px; padding: 14px 14px 12px;
+  background: var(--card); border: 1px solid rgba(19,35,56,0.16);
+  box-shadow: 0 3px 6px rgba(19,35,56,0.1), 0 28px 48px -22px rgba(19,35,56,0.52);
+  transform: rotate(-0.7deg);
+  animation: wa-cap-pop 0.45s var(--spring) both;
+  transition: transform 340ms var(--spring);
+}
+.wa-capture .preview-wrap:hover, .wa-cap-stage:hover { transform: rotate(0deg) translateY(-3px); }
+.wa-capture .preview-wrap::before, .wa-cap-stage::before {
+  content: ""; position: absolute; top: -13px; left: 50%; width: 124px; height: 29px; z-index: 6;
+  background: repeating-linear-gradient(45deg, var(--tape) 0 8px, rgba(214,196,140,0.5) 8px 16px);
+  transform: translateX(-50%) rotate(2.5deg); box-shadow: 0 3px 7px rgba(19,35,56,0.15); opacity: 0.92;
+  pointer-events: none;
+}
+.wa-cap-frame { position: relative; overflow: hidden; border-radius: 2px; border: 1px solid rgba(19,35,56,0.2); }
+.wa-capture .preview-img, .wa-capture .camera-view video, .wa-cap-stage .detection-overlay img {
+  display: block; width: 100%; height: auto; background: var(--ink-navy);
+}
+.wa-capture .detection-overlay { position: relative; overflow: hidden; border-radius: 2px; }
+.wa-cap-caption { font-family: var(--hand); font-size: 20px; color: var(--ink-soft); text-align: center; padding: 12px 6px 4px; transform: rotate(-0.6deg); }
+.wa-cap-caption .wa-cap-hand { font-size: 20px; }
+.wa-cap-stamp {
+  position: absolute; right: 22px; bottom: 64px; z-index: 7; pointer-events: none;
+  padding: 6px 16px; border: 3.5px solid var(--thread); border-radius: 5px;
+  color: var(--thread); font-size: 19px; font-weight: 900; letter-spacing: 0.16em; text-transform: uppercase;
+  background: rgba(255,253,246,0.82); mix-blend-mode: multiply;
+  animation: wa-cap-stamp 0.55s var(--spring) 0.35s both;
+}
+/* detection boxes drawing in, staggered, ink + red label chips */
+.wa-capture .detection-box {
+  position: absolute; border: 2.5px solid var(--ink-navy); border-radius: 3px; cursor: pointer;
+  background: rgba(247,241,227,0.08); padding: 0;
+  animation: wa-cap-box-in 0.5s var(--spring) both;
+  transition: background 160ms, box-shadow 160ms, border-color 160ms;
+}
+@keyframes wa-cap-box-in { from { opacity: 0; transform: scale(1.18); } to { opacity: 1; transform: none; } }
+.wa-capture .detection-box:hover, .wa-capture .detection-box.selected {
+  border-color: var(--thread); background: rgba(217,35,31,0.1);
+  box-shadow: 0 0 0 2px rgba(255,253,246,0.85), 0 14px 28px -14px rgba(217,35,31,0.8);
+}
+.wa-capture .detection-box.selected::after { /* hand-drawn circle */
+  content: ""; position: absolute; inset: -11px -9px; pointer-events: none;
+  border: 3px solid var(--thread); border-radius: 48% 52% 55% 45% / 58% 46% 54% 42%;
+  transform: rotate(-2.5deg); opacity: 0.92;
+  animation: wa-cap-circle 0.45s var(--spring) both;
+}
+@keyframes wa-cap-circle { from { opacity: 0; transform: rotate(-9deg) scale(1.25); } to { opacity: 0.92; transform: rotate(-2.5deg) scale(1); } }
+.wa-capture .detection-box-label {
+  position: absolute; left: -2px; top: -28px; white-space: nowrap; pointer-events: none;
+  padding: 3px 10px; border-radius: 3px; font-size: 11.5px; font-weight: 850; color: #fff8ea;
+  background: var(--thread); transform: rotate(-1.5deg);
+  box-shadow: 0 6px 14px -7px rgba(217,35,31,0.85);
+}
+.wa-capture .detection-box.flip-label .detection-box-label { top: auto; bottom: -28px; }
+.wa-capture .preview-actions, .wa-capture .camera-bar { display: flex; gap: 10px; flex-wrap: wrap; padding: 14px 2px 4px; }
+.wa-capture .camera-bar { justify-content: center; }
+.wa-cap-filechip {
+  position: absolute; left: 26px; top: 26px; z-index: 5; max-width: calc(100% - 52px);
+  padding: 6px 13px; border-radius: 3px; font-size: 12.5px; font-weight: 780; color: var(--ink-navy);
+  background: rgba(255,253,246,0.92); border: 1.5px dashed rgba(19,35,56,0.5); transform: rotate(-1.2deg);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* red thread scanning line + viewfinder grid while intelligence works */
+.wa-cap-scan { position: absolute; inset: 14px 14px 12px; overflow: hidden; pointer-events: none; z-index: 4; border-radius: 2px; }
+.wa-cap-scan::before {
+  content: ""; position: absolute; left: 0; right: 0; height: 70px; top: -76px;
+  background: linear-gradient(180deg, transparent, rgba(217,35,31,0.16) 60%, rgba(217,35,31,0.9) 97%, #fff);
+  border-bottom: 3px dashed var(--thread);
+  animation: wa-cap-scanline 1.6s ease-in-out infinite alternate;
+}
+.wa-cap-scan::after {
+  content: ""; position: absolute; inset: 0;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 44px, rgba(255,248,234,0.16) 44px 45px),
+    repeating-linear-gradient(90deg, transparent 0 44px, rgba(255,248,234,0.13) 44px 45px);
+}
+@keyframes wa-cap-scanline { from { top: -76px; } to { top: 100%; } }
+.wa-capture .result-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 15px; }
+.wa-capture .view-toggle {
+  display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px;
+  background: var(--paper); border: 1.5px solid rgba(19,35,56,0.35);
+}
+.wa-capture .view-toggle button {
+  min-height: 38px; padding: 7px 17px; border: 0; border-radius: 999px; font: inherit; font-weight: 780;
+  background: transparent; color: var(--ink-muted); cursor: pointer;
+  transition: transform 230ms var(--spring), background 180ms, color 180ms;
+}
+.wa-capture .view-toggle button.active { color: #fff8ea; background: var(--ink-navy); transform: scale(1.05) rotate(-0.8deg); box-shadow: 0 8px 18px -9px rgba(19,35,56,0.8); }
+
+/* ---- Stages + detection field notes ---- */
+.wa-capture .stage-list { list-style: none; margin: 18px 0; padding: 0; display: flex; flex-direction: column; }
+.wa-capture .stage-item {
+  display: flex; align-items: center; gap: 12px; padding: 12px 6px; font-weight: 700; color: var(--ink-muted);
+  border-bottom: 1.5px solid rgba(19,35,56,0.13);
+  animation: wa-cap-rise 0.42s var(--spring) both;
+}
+.wa-capture .stage-item.active { color: var(--ink-navy); }
+.wa-capture .stage-item.done { color: var(--ink-navy); }
+.wa-capture .stage-item.failed { color: var(--thread-deep); }
+.wa-capture .stage-dot {
+  display: grid; place-items: center; flex: none; width: 31px; height: 31px; border-radius: 50%;
+  font-family: var(--serif); font-size: 14px; font-weight: 800;
+  background: var(--paper); border: 2px dashed rgba(19,35,56,0.45); color: var(--ink-muted);
+}
+.wa-capture .stage-item.active .stage-dot { background: var(--thread); border: 2px solid var(--thread-deep); color: #fff8ea; animation: wa-cap-dot 1.05s ease-in-out infinite; }
+.wa-capture .stage-item.done .stage-dot { background: var(--ink-navy); border-color: var(--ink-navy); color: #fff8ea; }
+.wa-capture .stage-item.failed .stage-dot { background: var(--thread); border-color: var(--thread-deep); color: #fff8ea; }
+@keyframes wa-cap-dot { 0%,100% { transform: scale(1); } 50% { transform: scale(1.2) rotate(-6deg); } }
+.wa-capture .detection-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.wa-capture .detection-row {
+  width: 100%; text-align: left; font: inherit; cursor: pointer; color: var(--ink-navy);
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px;
+  padding: 12px 6px; border: 0; border-bottom: 1.5px solid rgba(19,35,56,0.13); background: transparent;
+  animation: wa-cap-rise 0.42s var(--spring) both;
+  transition: transform 220ms var(--spring), background 160ms;
+}
+.wa-capture .detection-row:hover { transform: translateX(5px); background: rgba(247,241,227,0.8); }
+.wa-capture .detection-row.selected { background: #fdf0ec; box-shadow: inset 4px 0 0 var(--thread); transform: translateX(5px); }
+.wa-capture .det-label { font-family: var(--serif); font-weight: 700; font-size: 16.5px; text-transform: capitalize; }
+.wa-capture .det-conf { font-size: 13px; font-weight: 800; color: var(--thread); }
+.wa-cap-confbar { flex-basis: 100%; height: 7px; border-radius: 999px; background: rgba(19,35,56,0.13); overflow: hidden; }
+.wa-cap-confbar > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--ink-navy), var(--thread)); animation: wa-cap-grow 0.8s var(--ease) both; transition: width 600ms var(--ease); }
+
+/* ---- Alerts ---- */
+.wa-capture .alert {
+  display: flex; gap: 11px; align-items: flex-start; padding: 15px 17px; border-radius: 8px;
+  font-weight: 660; line-height: 1.55; animation: wa-cap-pop 0.35s var(--spring) both;
+}
+.wa-capture .alert-warn { background: #fdf6e0; border: 1.5px dashed rgba(19,35,56,0.5); color: #5c4a12; }
+.wa-capture .alert-error { background: #fdf0ec; border: 1.5px solid var(--thread); color: #7c1613; }
+.wa-capture .alert a { font-weight: 850; color: var(--thread); }
+.wa-capture .spin { animation: wa-cap-spin 0.9s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wa-capture, .wa-capture *, .wa-capture *::before, .wa-capture *::after { animation: none !important; transition: none !important; }
+  .wa-cap-underline path { stroke-dashoffset: 0 !important; }
+}
+html[data-reduced-motion="true"] .wa-capture, html[data-reduced-motion="true"] .wa-capture *,
+html[data-reduced-motion="true"] .wa-capture *::before, html[data-reduced-motion="true"] .wa-capture *::after {
+  animation: none !important; transition: none !important;
+}
+html[data-reduced-motion="true"] .wa-cap-underline path { stroke-dashoffset: 0 !important; }
