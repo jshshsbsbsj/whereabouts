@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MIN_PYTHON = (3, 11)
-MIN_NODE_MAJOR = 18
+MIN_NODE_MAJOR = 20
 MIN_FREE_BYTES = 1 * 1024**3  # venv + node_modules + model headroom
 BACKEND_PORT = 8000
 FRONTEND_PORT = 5173
@@ -66,7 +66,7 @@ def check_node() -> None:
     if version is None:
         record(
             "node", "fail", "Node.js not found on PATH",
-            "Install Node.js 18+ (22 LTS recommended) from https://nodejs.org/, "
+            "Install Node.js 20+ (22 LTS recommended) from https://nodejs.org/, "
             "then open a new terminal and re-run.",
         )
     else:
