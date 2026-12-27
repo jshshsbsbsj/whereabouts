@@ -7,16 +7,22 @@ import type {
   Health,
   InsightsSummary,
   ListScenesParams,
+  CreatePlaceInput,
   ModelStatus,
+  Place,
+  PlaceDetail,
+  PlaceList,
   SceneDetail,
   SceneList,
   SceneSummary,
   SearchParams,
   SearchResult,
+  SemanticStatus,
   Settings,
   SettingsPatch,
   SystemInfo,
   UpdateDetectionInput,
+  UpdatePlaceInput,
   UpdateSceneInput,
 } from './types';
 
@@ -108,6 +114,43 @@ export function installModel(): Promise<ModelStatus> {
   return request('/model/install', { method: 'POST' });
 }
 
+/* ---- Semantic model (V2 free-text similarity search) -------------------- */
+
+export function getSemanticStatus(): Promise<SemanticStatus> {
+  return request('/semantic/status');
+}
+
+/** Explicit user action only: downloads + checksum-verifies the model. */
+export function installSemanticModel(): Promise<SemanticStatus> {
+  return request('/semantic/install', { method: 'POST' });
+}
+
+/* ---- Places (V2) -------------------------------------------------------- */
+
+export function listPlaces(): Promise<PlaceList> {
+  return request('/places');
+}
+
+export function createPlace(input: CreatePlaceInput): Promise<Place> {
+  return request('/places', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function getPlace(id: string): Promise<PlaceDetail> {
+  return request(`/places/${encodeURIComponent(id)}`);
+}
+
+export function updatePlace(id: string, patch: UpdatePlaceInput): Promise<Place> {
+  return request(`/places/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+/** Scenes are kept; their place_id becomes null. */
+export function deletePlace(id: string): Promise<{ deleted: boolean }> {
+  return request(`/places/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 /* ---- Scenes ------------------------------------------------------------ */
 
 export function createScene(input: CreateSceneInput): Promise<SceneSummary> {
@@ -118,6 +161,7 @@ export function createScene(input: CreateSceneInput): Promise<SceneSummary> {
   const tags = (input.tags ?? []).map((t) => t.trim()).filter(Boolean);
   if (tags.length) form.append('tags', tags.join(','));
   if (input.capturedAt) form.append('captured_at', input.capturedAt);
+  if (input.placeId) form.append('place_id', input.placeId);
   return request('/scenes', { method: 'POST', body: form });
 }
 
@@ -159,6 +203,16 @@ export function sceneImageUrl(id: string, variant: 'normalized' | 'annotated' = 
 
 export function sceneThumbnailUrl(id: string): string {
   return `${API_BASE}/scenes/${encodeURIComponent(id)}/thumbnail`;
+}
+
+/** V2: playable video file for a video scene (range requests if supported). */
+export function sceneVideoUrl(id: string): string {
+  return `${API_BASE}/scenes/${encodeURIComponent(id)}/video`;
+}
+
+/** V2: sampled keyframe image at (or nearest to) a video timestamp. */
+export function sceneFrameUrl(id: string, timestampMs: number): string {
+  return `${API_BASE}/scenes/${encodeURIComponent(id)}/frame?timestamp_ms=${Math.max(0, Math.round(timestampMs))}`;
 }
 
 /* ---- Search & compare --------------------------------------------------- */
