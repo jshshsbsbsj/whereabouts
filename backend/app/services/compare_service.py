@@ -1,4 +1,4 @@
-"""Scene comparison service (PRD Agent 23).
+"""Scene comparison service.
 
 Category-level comparison only: counts of *visible* detections grouped
 by lowercased ``display_label`` in scene A vs scene B.  The summary
