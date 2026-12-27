@@ -39,7 +39,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 IS_WINDOWS = platform.system() == "Windows"
 MIN_PYTHON = (3, 11)
-MIN_NODE_MAJOR = 18
+MIN_NODE_MAJOR = 20
 HEALTH_TIMEOUT_S = 60
 
 
@@ -72,7 +72,7 @@ def check_prerequisites(need_frontend: bool) -> None:
     if not node or not npm_exe():
         raise fail(
             "Node.js / npm not found on PATH (needed for the frontend).",
-            "Install Node.js 18+ (22 LTS recommended) from https://nodejs.org/, "
+            "Install Node.js 20+ (22 LTS recommended) from https://nodejs.org/, "
             "open a new terminal, then re-run. "
             "Backend-only: python scripts/start.py --backend-only",
         )
@@ -85,7 +85,7 @@ def check_prerequisites(need_frontend: bool) -> None:
         major = 0
     if major and major < MIN_NODE_MAJOR:
         raise fail(
-            f"Node.js v{major} is too old; WHEREABOUTS needs 18+.",
+            f"Node.js v{major} is too old; WHEREABOUTS needs 20+.",
             "Upgrade from https://nodejs.org/ (22 LTS recommended).",
         )
 
