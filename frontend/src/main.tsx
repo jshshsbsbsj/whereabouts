@@ -17,6 +17,17 @@ const queryClient = new QueryClient({
   },
 });
 
+// Installable PWA: offline app shell only. The service worker never caches
+// /api responses (they carry the user's scenes). Production only, so the
+// dev server never serves a stale shell.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // Offline shell is an enhancement; the app works without it.
+    });
+  });
+}
+
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('Missing #root element');
 
