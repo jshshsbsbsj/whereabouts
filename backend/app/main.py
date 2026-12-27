@@ -44,6 +44,9 @@ _DEFAULT_USER_SETTINGS: dict[str, Any] = {
     "confidence_threshold": 0.35,
     "inference_size": 416,
     "model_variant": "nano",
+    # On by default, but only active once the semantic model is
+    # installed and ready (see _make_embedder_getter).
+    "semantic_enabled": True,
     "theme": "light",
     "reduced_motion": False,
     "max_upload_mb": 25,
@@ -112,6 +115,44 @@ def _make_settings_getter() -> Callable[[], dict[str, Any]]:
     return settings_getter
 
 
+def _make_embedder_getter(app: FastAPI) -> Callable[[], Any]:
+    """Semantic embedder for ingest, gated on settings + model ready.
+
+    Reads ``app.state.semantic_embedder`` on every call (so install /
+    replacement takes effect without restart) and returns ``None``
+    when ``semantic_enabled`` is off or the model is not installed —
+    embedding then simply does not happen, exactly like v1.
+    """
+
+    def embedder_getter() -> Any:
+        embedder = getattr(app.state, "semantic_embedder", None)
+        if embedder is None:
+            return None
+        try:
+            settings = app.state.settings_getter() or {}
+        except Exception:
+            settings = {}
+        if isinstance(settings, dict) and not settings.get(
+            "semantic_enabled", True
+        ):
+            return None
+        health = getattr(embedder, "health", None)
+        if callable(health):
+            try:
+                result = health()
+            except Exception:
+                return None
+            state_value = (
+                result.get("state") if isinstance(result, dict)
+                else getattr(result, "state", None)
+            )
+            if state_value != "ready":
+                return None
+        return embedder
+
+    return embedder_getter
+
+
 def _start_coordinator(app: FastAPI) -> Any | None:
     """Construct and start the processing coordinator if available."""
     try:
@@ -130,6 +171,7 @@ def _start_coordinator(app: FastAPI) -> Any | None:
             paths=app.state.paths,
             provider_getter=app.state.provider_getter,
             settings_getter=app.state.settings_getter,
+            embedder_getter=_make_embedder_getter(app),
         )
         coordinator.start()
     except Exception as exc:
@@ -160,6 +202,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_factory = get_session_factory()
         app.state.provider_getter = _make_provider_getter(resolved, paths)
         app.state.settings_getter = _make_settings_getter()
+        # Semantic embedder (V2): construction never downloads or
+        # loads weights; health() reports not_installed until the
+        # explicit POST /semantic/install.
+        try:
+            from app.vision.semantic import SemanticEmbedder
+
+            app.state.semantic_embedder = SemanticEmbedder(paths)
+        except Exception as exc:
+            log_event(
+                logger,
+                logging.WARNING,
+                "semantic_embedder_unavailable",
+                error_type=type(exc).__name__,
+            )
+            app.state.semantic_embedder = None
         app.state.coordinator = _start_coordinator(app)
         log_event(
             logger,
