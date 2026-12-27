@@ -1,6 +1,6 @@
 """Pydantic request/response schemas for the frozen /api/v1 contract.
 
-Response models mirror docs/CONTRACTS.md exactly; no absolute paths
+Response models mirror docs/API.md exactly; no absolute paths
 ever appear in a response.  Request models are permissive about
 unknown fields at the schema layer — services validate field sets so
 error codes stay structured (``validation_error``).
@@ -27,6 +27,9 @@ class DetectionOut(BaseModel):
     y2: float
     is_hidden: bool
     is_user_edited: bool
+    # V2: video keyframe time (null for still photos) + provenance.
+    frame_timestamp_ms: int | None = None
+    source: Literal["detector", "open_vocab"] = "detector"
 
 
 class SceneSummary(BaseModel):
@@ -44,12 +47,25 @@ class SceneSummary(BaseModel):
     provider_id: str | None = None
     model_name: str | None = None
     is_demo: bool = False
+    # V2 fields (always sent by the v2 backend).
+    media_type: Literal["image", "video"] = "image"
+    place_id: str | None = None
+    place_name: str | None = None
+    duration_ms: int | None = None
+    frame_count: int = 0
+
+
+class SceneFrame(BaseModel):
+    timestamp_ms: int
+    detection_count: int = 0
 
 
 class SceneDetail(SceneSummary):
     detections: list[DetectionOut] = Field(default_factory=list)
     processing_error_code: str | None = None
     inference_ms: float | None = None
+    # V2: sampled keyframes for video scenes ([] for photos).
+    frames: list[SceneFrame] = Field(default_factory=list)
 
 
 class SceneListResponse(BaseModel):
@@ -61,6 +77,8 @@ class PatchSceneRequest(BaseModel):
     title: str | None = None
     note: str | None = None
     tags: list[str] | str | None = None
+    # V2: place assignment; explicit null unassigns.
+    place_id: str | None = None
 
 
 class PatchDetectionRequest(BaseModel):
@@ -76,6 +94,11 @@ class SearchItem(BaseModel):
     scene: SceneSummary
     detection: DetectionOut | None = None
     match_reason: str
+    # V2 free-text search. ``score`` is the raw cosine similarity for
+    # semantic hits (not a probability / confidence percentage).
+    match_kind: Literal["category", "semantic", "open_vocab"] = "category"
+    score: float | None = None
+    timestamp_ms: int | None = None
 
 
 class SearchResponse(BaseModel):
@@ -135,6 +158,14 @@ class SystemInfoResponse(BaseModel):
     categories: list[str]
 
 
+class ModelVariantOption(BaseModel):
+    variant: Literal["nano", "tiny", "small"]
+    name: str | None = None
+    download_size_mb: float | None = None
+    note: str | None = None
+    installed: bool = False
+
+
 class ModelStatusResponse(BaseModel):
     provider_id: str
     name: str
@@ -142,6 +173,68 @@ class ModelStatusResponse(BaseModel):
     detail: str = ""
     download_size_mb: float | None = None
     license: str | None = None
+    # V2: selected variant + options with speed/accuracy notes.
+    variant: Literal["nano", "tiny", "small"] | None = None
+    variants: list[ModelVariantOption] = Field(default_factory=list)
+
+
+class SemanticStatusResponse(BaseModel):
+    state: Literal["ready", "not_installed", "error"]
+    model_id: str
+    name: str
+    license: str
+    download_size_mb: float
+    detail: str = ""
+
+
+class SemanticBackfillResponse(BaseModel):
+    scenes_considered: int = 0
+    scenes_embedded: int = 0
+    detections_embedded: int = 0
+    skipped: int = 0
+
+
+class PlaceOut(BaseModel):
+    id: str
+    name: str
+    icon: str | None = None
+    color: str | None = None
+    scene_count: int = 0
+    last_scene_at: str | None = None
+    created_at: str | None = None
+
+
+class PlaceListResponse(BaseModel):
+    items: list[PlaceOut]
+
+
+class PlacePresence(BaseModel):
+    label: str
+    last_seen_at: str | None = None
+    scene_count: int = 0
+    total_detections: int = 0
+
+
+class PlaceChangeEvent(BaseModel):
+    label: str
+    kind: Literal["appeared", "not_detected_since", "returned"]
+    at: str | None = None
+    scene_id: str
+    caveat: str
+
+
+class PlaceSuggestion(BaseModel):
+    kind: str
+    label: str | None = None
+    message: str
+    last_seen_at: str | None = None
+
+
+class PlaceDetailResponse(PlaceOut):
+    latest_scene: SceneSummary | None = None
+    presence: list[PlacePresence] = Field(default_factory=list)
+    changes: list[PlaceChangeEvent] = Field(default_factory=list)
+    suggestions: list[PlaceSuggestion] = Field(default_factory=list)
 
 
 class TopCategory(BaseModel):
@@ -176,7 +269,8 @@ class InsightsResponse(BaseModel):
 class SettingsOut(BaseModel):
     confidence_threshold: float
     inference_size: int
-    model_variant: Literal["nano", "tiny"]
+    model_variant: Literal["nano", "tiny", "small"]
+    semantic_enabled: bool = True
     theme: str = "light"
     reduced_motion: bool = False
     max_upload_mb: int
@@ -186,6 +280,7 @@ class SettingsPatchRequest(BaseModel):
     confidence_threshold: float | None = None
     inference_size: int | None = None
     model_variant: str | None = None
+    semantic_enabled: bool | None = None
     theme: str | None = None
     reduced_motion: bool | None = None
     max_upload_mb: int | None = None
