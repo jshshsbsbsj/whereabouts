@@ -1,4 +1,4 @@
-"""Backup export / restore service (PRD Agent 33).
+"""Backup export / restore service.
 
 Archive layout (zip)::
 
@@ -6,12 +6,23 @@ Archive layout (zip)::
                                     database, files:[{path, sha256,
                                     size_bytes}]}
     database/whereabouts.sqlite3   consistent SQLite backup-API copy
-    library/<uuid>.jpg             normalized images
+    library/<uuid>.jpg             normalized images / video posters
+    library/<uuid>.mp4|.webm|.mov  original videos (V2)
     thumbnails/<uuid>.jpg
     annotated/<uuid>.jpg
 
 Model weights, cache and older backups are *not* included (weights
-are re-downloadable; the rest is disposable / recursive).
+are re-downloadable; the rest is disposable / recursive).  Extracted
+video keyframes live in ``cache/frames/`` and are therefore not in
+the archive; after a restore the frame endpoint 404s for those
+scenes until they are re-processed (retry), while the video file,
+poster, detections and embeddings (in the DB) are restored.
+
+Schema versions: exports are written as v2 (places, scene_embeddings
+and video columns are in the DB copy).  Restoring a v1 backup is
+still supported — its DB is swapped in and ``init_db`` migrates it
+additively to v2, so old scenes gain media_type='image' and empty
+places/embeddings rather than being rejected.
 
 Restore is paranoid, in order: zip structure → entry-path safety
 (no absolute paths, no ``..``, no backslash traversal, no symlinks,
@@ -42,11 +53,14 @@ from . import api_error, isoformat, open_session, utcnow
 
 __all__ = ["export_backup", "restore_backup", "backup_file_path", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+#: Manifest versions restore accepts (v1 DBs migrate to v2 on swap-in).
+_SUPPORTED_SCHEMA_VERSIONS = (1, 2)
 _DB_ARCNAME = "database/whereabouts.sqlite3"
 _IMAGE_DIRS = ("library", "thumbnails", "annotated")
 _REQUIRED_TABLES = {"scenes", "detections", "tags", "scene_tags",
                     "processing_jobs", "settings"}
+_REQUIRED_TABLES_V2 = _REQUIRED_TABLES | {"places", "scene_embeddings"}
 _MAX_ENTRIES = 100_000
 _MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB sanity ceiling
 
@@ -215,7 +229,7 @@ def _load_and_validate(data: bytes) -> tuple[dict[str, Any], dict[str, bytes]]:
         raise _invalid("invalid_backup", "Backup manifest is unreadable.") from None
     if not isinstance(manifest, dict):
         raise _invalid("invalid_backup", "Backup manifest is invalid.")
-    if manifest.get("schema_version") != SCHEMA_VERSION:
+    if manifest.get("schema_version") not in _SUPPORTED_SCHEMA_VERSIONS:
         raise _invalid(
             "unsupported_backup_schema",
             "This backup was made by an incompatible app version.",
@@ -255,7 +269,7 @@ def _load_and_validate(data: bytes) -> tuple[dict[str, Any], dict[str, bytes]]:
     return manifest, files
 
 
-def _validate_staged_db(db_path: Path) -> None:
+def _validate_staged_db(db_path: Path, schema_version: int = SCHEMA_VERSION) -> None:
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         try:
@@ -273,7 +287,8 @@ def _validate_staged_db(db_path: Path) -> None:
     except sqlite3.Error:
         raise _invalid("invalid_backup",
                        "Backup database is unreadable.") from None
-    if not _REQUIRED_TABLES.issubset(tables):
+    required = _REQUIRED_TABLES_V2 if schema_version >= 2 else _REQUIRED_TABLES
+    if not required.issubset(tables):
         raise _invalid("invalid_backup",
                        "Backup database is missing required tables.")
 
@@ -285,7 +300,7 @@ def _validate_staged_db(db_path: Path) -> None:
 def restore_backup(state: Any, data: bytes) -> dict[str, Any]:
     if not data:
         raise _invalid("invalid_backup", "Uploaded backup file is empty.")
-    _manifest, files = _load_and_validate(data)
+    manifest, files = _load_and_validate(data)
 
     paths = state.paths
     paths.ensure()
@@ -299,7 +314,7 @@ def restore_backup(state: Any, data: bytes) -> dict[str, Any]:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
         staged_db = staging / _DB_ARCNAME
-        _validate_staged_db(staged_db)
+        _validate_staged_db(staged_db, int(manifest.get("schema_version") or 1))
 
         coordinator = getattr(state, "coordinator", None)
         was_running = bool(coordinator is not None and coordinator.is_running)
