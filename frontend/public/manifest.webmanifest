@@ -1,0 +1,64 @@
+{
+  "background_color": "#f7f1e3",
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
+  "description": "Your world, remembered. WHEREABOUTS is a local-first memory atlas for your everyday spaces \u2014 photograph a desk, a shelf, a room, and ask later where something was last seen. No cloud, no telemetry.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "/icons/icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "/icons/icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "/icons/icon-maskable-512.png",
+      "type": "image/png"
+    }
+  ],
+  "id": "/",
+  "name": "WHEREABOUTS \u2014 Your world, remembered.",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "WHEREABOUTS",
+  "shortcuts": [
+    {
+      "description": "Photograph or import a scene to remember",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "/icons/icon-192.png",
+          "type": "image/png"
+        }
+      ],
+      "name": "Capture a scene",
+      "short_name": "Capture",
+      "url": "/capture"
+    },
+    {
+      "description": "Search everything WHEREABOUTS remembers",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "/icons/icon-192.png",
+          "type": "image/png"
+        }
+      ],
+      "name": "Browse memories",
+      "short_name": "Memories",
+      "url": "/memories"
+    }
+  ],
+  "start_url": "/",
+  "theme_color": "#f7f1e3"
+}
