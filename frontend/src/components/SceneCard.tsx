@@ -21,7 +21,7 @@ export default function SceneCard({ scene }: { scene: SceneSummary }) {
         {scene.top_labels.length > 0 ? (
           <div className="chip-row">
             {scene.top_labels.slice(0, 3).map((label) => (
-              <span key={label} className="chip chip-neutral">
+              <span key={label} className="chip chip-detect">
                 {prettyLabel(label)}
               </span>
             ))}
