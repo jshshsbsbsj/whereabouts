@@ -1,4 +1,4 @@
-"""Detection provider contracts (frozen in docs/CONTRACTS.md).
+"""Detection provider contracts (see docs/API.md).
 
 Boxes are normalized to 0..1 relative to the (EXIF-corrected) image:
 ``x1, y1`` is the top-left corner, ``x2, y2`` the bottom-right corner.
