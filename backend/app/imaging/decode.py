@@ -1,6 +1,6 @@
-"""Image ingestion: validation and normalization (PRD Agents 10/11).
+"""Image ingestion: validation and normalization.
 
-Policy (frozen in docs/CONTRACTS.md / docs/STAGE0_REPORT.md):
+Policy:
 - Accepted formats: JPEG, PNG, WEBP only.
 - Byte-size limit (default 25 MB) and decoded-pixel limit (40 MP).
 - EXIF orientation is applied, then all EXIF/metadata is stripped by
@@ -8,9 +8,9 @@ Policy (frozen in docs/CONTRACTS.md / docs/STAGE0_REPORT.md):
 - Output is RGB (alpha composited on white), long edge capped at 1920 px.
 
 Errors are raised as ``app.core.errors.ApiError(status, code, message)``.
-That module is owned by BatchA-1 and may not exist yet while Batch A runs in
-parallel, so it is imported lazily inside the raising helper; if it is
-unavailable a compatible local fallback exception is used instead.
+It is imported lazily inside the raising helper to avoid an import
+cycle; if it is unavailable a compatible local fallback exception is
+used instead.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ class NormalizedImage:
 
     @property
     def format(self) -> str:
-        """Alias matching the field name used in docs/CONTRACTS.md."""
+        """Alias matching the API field name (docs/API.md)."""
         return self.source_format
 
 
