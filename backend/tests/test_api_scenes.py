@@ -19,11 +19,13 @@ from conftest import API, assert_error, jpeg_bytes, make_image_bytes, wait_for_s
 SCENE_SUMMARY_KEYS = {
     "id", "title", "note", "tags", "captured_at", "created_at", "status",
     "detection_count", "top_labels", "width", "height", "provider_id",
-    "model_name", "is_demo",
+    "model_name", "is_demo", "media_type", "place_id", "place_name",
+    "duration_ms", "frame_count",
 }
 DETECTION_KEYS = {
     "id", "scene_id", "class_label", "display_label", "confidence",
     "x1", "y1", "x2", "y2", "is_hidden", "is_user_edited",
+    "frame_timestamp_ms", "source",
 }
 
 
@@ -77,7 +79,7 @@ def test_upload_returns_202_pending_scene(client, upload_scene):
         captured_at="2026-12-20T10:00:00Z",
     )
     assert set(created) == SCENE_SUMMARY_KEYS | {
-        "detections", "processing_error_code", "inference_ms",
+        "detections", "processing_error_code", "inference_ms", "frames",
     }
     uuid.UUID(created["id"])  # server-generated UUID, not client input
     assert created["status"] == "pending"
