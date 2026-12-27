@@ -1,6 +1,6 @@
 """Thumbnail creation and atomic JPEG saving.
 
-Contract compatibility: docs/CONTRACTS.md describes
+Contract compatibility: docs/API.md describes
 ``make_thumbnail(img, path, max_px=480)`` while the BatchA-3 task describes
 ``make_thumbnail(img, max_px=480) -> Image``. Both call shapes are supported:
 if the second positional argument is a path, the thumbnail is also saved
