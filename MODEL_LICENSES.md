@@ -13,8 +13,9 @@ convenience, not legal advice; the upstream license texts govern.
 | Release used | `0.1.1rc0` official release assets (`yolox_nano.onnx`, `yolox_tiny.onnx`, `yolox_s.onnx`) |
 | License | **Apache License 2.0** (upstream code and released weights, all three variants) |
 | Training data | Pretrained by upstream on the COCO dataset; see upstream/COCO terms for dataset conditions |
-| Distribution here | **Weights are never committed to git** (`*.onnx`, `data/` are git-ignored). They are downloaded from the official upstream release only on explicit user action, verified (pinned SHA-256 for Nano and Small; size + ONNX-load check for Tiny), and stored locally in `data/models/`. |
+| Distribution here | **Weights are never committed to git** (`*.onnx`, `data/` are git-ignored). They are downloaded from the official upstream release only on explicit user action, verified (pinned SHA-256 for Nano, Tiny, and Small), and stored locally in `data/models/`. |
 | Nano SHA-256 | `c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d` |
+| Tiny SHA-256 | `427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7` |
 | Small SHA-256 | `c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063` |
 
 Apache-2.0 permits use, modification, and redistribution (including
