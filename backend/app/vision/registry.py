@@ -45,3 +45,30 @@ def create_provider(
 
 # Alias for callers that prefer get_* naming.
 get_provider = create_provider
+
+
+def variant_options(paths: Any = None) -> list[dict[str, Any]]:
+    """YOLOX variant options for ``GET /model/status`` (V2 contract).
+
+    ``installed`` is a plain file-exists check in the models directory
+    (no loading, no checksum re-verification on a status read).
+    """
+    from pathlib import Path
+
+    from .providers.yolox import VARIANTS, _resolve_models_dir
+
+    models_dir = _resolve_models_dir(paths)
+    options: list[dict[str, Any]] = []
+    for variant, meta in VARIANTS.items():
+        try:
+            installed = (Path(models_dir) / meta.filename).is_file()
+        except OSError:
+            installed = False
+        options.append({
+            "variant": variant,
+            "name": meta.name or f"YOLOX-{variant.capitalize()}",
+            "download_size_mb": meta.download_size_mb,
+            "note": meta.note,
+            "installed": installed,
+        })
+    return options
