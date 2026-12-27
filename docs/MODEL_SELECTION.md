@@ -1,6 +1,6 @@
 # WHEREABOUTS — Model Selection
 
-Date: 2026-12-26 · Decision owner: Yassin (founder) · Implemented in
+Date: 2026-12-26 · Decision owner: project maintainer · Implemented in
 `backend/app/vision/providers/yolox.py`
 
 ## Decision
@@ -17,6 +17,7 @@ are git-ignored) and no image ever leaves the device for inference.
 |---|---|---|---|---|---|
 | YOLOX-Nano | `yolox_nano.onnx` | 3.5 MB (verified) | 416×416 | ~25.8 | Default: fastest, smallest |
 | YOLOX-Tiny | `yolox_tiny.onnx` | ~20 MB | 416×416 | ~32.8 | Opt-in: better accuracy, slower |
+| YOLOX-Small | `yolox_s.onnx` | ~36 MB | 640×640 | highest of the three (upstream) | Opt-in: most accurate, slowest |
 
 \* mAP figures are the upstream YOLOX project's published COCO
 val2017 numbers, not measurements by this project. Our own check is a
@@ -25,18 +26,18 @@ smoke test (below), not a benchmark.
 Source (official release `0.1.1rc0`):
 `https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_{nano,tiny}.onnx`
 
-Nano integrity is pinned: SHA-256
-`c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d`
-(verified against the downloaded file on 2026-12-26). For Tiny no
-checksum is pinned rather than guessing one; the installer instead
-requires the download to exceed 1 MB **and** load as a valid ONNX
-session before accepting it. Pinning a verified Tiny checksum is a
-known follow-up.
+All three variants are SHA-256-pinned (verified against the
+downloaded files on 2026-12-26): Nano
+`c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d`,
+Tiny `427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7`,
+Small `c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063`.
+The installer also requires the download to exceed 1 MB **and** load
+as a valid ONNX session before accepting it.
 
 ## Why YOLOX
 
 - **License freedom.** YOLOX code and released weights are Apache-2.0,
-  so Yassin can use, modify, and distribute WHEREABOUTS (including
+  so WHEREABOUTS can be used, modified, and distributed (including
   commercially, later) without copyleft obligations. See
   `MODEL_LICENSES.md` (repo root).
 - **CPU-first fit.** Nano is a 3.5 MB model at 416×416 input. On the
