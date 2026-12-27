@@ -1,4 +1,4 @@
-"""Search service (PRD Agent 19).
+"""Search service (category search + free-text semantic search).
 
 Honest-search rules:
 - The query is normalized and alias-resolved to a supported COCO
@@ -11,6 +11,15 @@ Honest-search rules:
 - ``match_reason`` explains *why* each scene matched, in plain words.
 - Results describe where something was *last detected in a saved
   scene*; search never claims current physical location.
+- V2 semantic hits (only when the CLIP model is installed, ready and
+  ``semantic_enabled``) rank scenes/detection crops by cosine
+  similarity to the free-text query.  Similarity is not presence and
+  not identity: ``match_kind='semantic'``, ``score`` is the raw
+  cosine (never a percentage), and the reason says so.  Ordering:
+  category/metadata evidence first (strongest first), then semantic
+  hits by score; a scene appears once (category evidence wins).
+  ``supported`` is true whenever semantic search is active, even if
+  the query resolves to no COCO category.
 """
 
 from __future__ import annotations
@@ -21,7 +30,15 @@ from typing import Any
 from . import api_error, normalize_term, open_session, parse_datetime, resolve_category
 from .scene_service import serialize_detection, serialize_scene_summary
 
-__all__ = ["search"]
+__all__ = ["search", "SEMANTIC_SCORE_FLOOR"]
+
+#: Minimum cosine similarity for a semantic hit.  CLIP cosines for
+#: real matches live roughly in 0.1-0.35 (docs/SEMANTIC_MODEL.md);
+#: 0.24 chosen from live E2E 2026-12-26: 'two cats on a blanket'
+#: scored 0.288 (true hit) while 'blue notebook' scored 0.217 on a
+#: cat photo (false hit) — floor sits between. Still not a validated
+#: presence threshold; hits are ranked, worded as similarity only.
+SEMANTIC_SCORE_FLOOR = 0.24
 
 
 def _aware(value: Any):
@@ -104,14 +121,6 @@ def search(
             )
         )
         candidate_ids = set(session.scalars(det_q)) | set(session.scalars(meta_q))
-        if not candidate_ids:
-            return {
-                "query": query,
-                "resolved_category": resolved,
-                "supported": bool(resolved),
-                "items": [],
-                "total": 0,
-            }
         scenes = list(
             session.scalars(
                 select(Scene)
@@ -121,7 +130,7 @@ def search(
                     selectinload(Scene.tags),
                 )
             )
-        )
+        ) if candidate_ids else []
         for scene in scenes:
             when = _aware(scene.captured_at or scene.created_at)
             if from_dt and when and when < from_dt:
@@ -188,17 +197,47 @@ def search(
                 "scene": summary,
                 "detection": serialize_detection(evidence) if evidence else None,
                 "match_reason": "; ".join(reasons),
+                "match_kind": "category",
+                "score": None,
+                "timestamp_ms": (
+                    int(evidence.frame_timestamp_ms)
+                    if evidence is not None
+                    and getattr(evidence, "frame_timestamp_ms", None) is not None
+                    else None
+                ),
                 "_evidence_confidence": (
                     float(evidence.confidence) if evidence else -1.0
                 ),
                 "_when": when,
             })
 
-    supported = bool(resolved) or metadata_match_found or any(
+        # -- semantic (free-text similarity) hits ----------------------
+        semantic_results: list[dict[str, Any]] = []
+        semantic_is_active = False
+        from .settings_service import semantic_active
+
+        embedder = semantic_active(state)
+        if embedder is not None:
+            semantic_is_active = True
+            try:
+                semantic_results = _semantic_hits(
+                    session, embedder, query,
+                    exclude_scene_ids={r["scene"]["id"] for r in results},
+                    min_confidence=min_confidence,
+                    wanted_tag=wanted_tag,
+                    from_dt=from_dt, to_dt=to_dt,
+                )
+            except Exception:
+                # Embedding failure must not break category search;
+                # semantic simply contributes no hits this time.
+                semantic_results = []
+
+    supported = bool(resolved) or metadata_match_found or semantic_is_active or any(
         r["detection"] is not None for r in results
     )
 
-    # Category evidence first (strongest first), then most recent.
+    # Category evidence first (strongest first), then most recent;
+    # semantic hits after, by similarity score then recency.
     results.sort(
         key=lambda r: (
             r["detection"] is not None,
@@ -207,8 +246,16 @@ def search(
         ),
         reverse=True,
     )
-    total = len(results)
-    page = results[offset:offset + limit]
+    semantic_results.sort(
+        key=lambda r: (
+            r["score"] if r["score"] is not None else -1.0,
+            r["_when"].timestamp() if r["_when"] else 0.0,
+        ),
+        reverse=True,
+    )
+    merged = results + semantic_results
+    total = len(merged)
+    page = merged[offset:offset + limit]
     for item in page:
         item.pop("_evidence_confidence", None)
         item.pop("_when", None)
@@ -220,3 +267,139 @@ def search(
         "items": page,
         "total": total,
     }
+
+
+# ---------------------------------------------------------------------------
+# Semantic hits (V2)
+# ---------------------------------------------------------------------------
+
+def _decode_vector(blob: Any, dim: int):
+    """float32-LE blob -> normalized numpy vector, or None if unusable."""
+    import numpy as np
+
+    if not blob:
+        return None
+    try:
+        vector = np.frombuffer(bytes(blob), dtype="<f4").astype(np.float64)
+    except Exception:
+        return None
+    if vector.size != dim or not np.all(np.isfinite(vector)):
+        return None
+    norm = float(np.linalg.norm(vector))
+    if norm <= 0:
+        return None
+    return vector / norm
+
+
+def _semantic_hits(
+    session: Any,
+    embedder: Any,
+    query: str,
+    *,
+    exclude_scene_ids: set[str],
+    min_confidence: float | None,
+    wanted_tag: str,
+    from_dt: Any,
+    to_dt: Any,
+) -> list[dict[str, Any]]:
+    """Best semantic hit per scene above the floor, contract-shaped.
+
+    Compares the query embedding against per-detection crop
+    embeddings and whole-scene embeddings; the higher cosine wins
+    for that scene (a detection hit carries its box + video
+    timestamp, a scene hit carries neither).
+    """
+    import numpy as np
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from app.db.models import Detection, Scene, SceneEmbedding
+
+    query_vector = np.asarray(embedder.embed_text(query), dtype=np.float64).ravel()
+    if query_vector.size == 0 or not np.all(np.isfinite(query_vector)):
+        return []
+    norm = float(np.linalg.norm(query_vector))
+    if norm <= 0:
+        return []
+    query_vector = query_vector / norm
+    dim = int(query_vector.size)
+
+    # scene_id -> (score, detection row | None)
+    best: dict[str, tuple[float, Any]] = {}
+
+    det_q = select(Detection).where(
+        Detection.embedding.is_not(None), Detection.is_hidden.is_(False)
+    )
+    if min_confidence is not None:
+        det_q = det_q.where(Detection.confidence >= min_confidence)
+    for det in session.scalars(det_q):
+        vector = _decode_vector(det.embedding, dim)
+        if vector is None:
+            continue
+        score = float(vector @ query_vector)
+        scene_id = str(det.scene_id)
+        if score >= SEMANTIC_SCORE_FLOOR and (
+            scene_id not in best or score > best[scene_id][0]
+        ):
+            best[scene_id] = (score, det)
+
+    for row in session.scalars(select(SceneEmbedding)):
+        vector = _decode_vector(row.embedding, dim)
+        if vector is None:
+            continue
+        score = float(vector @ query_vector)
+        scene_id = str(row.scene_id)
+        if score >= SEMANTIC_SCORE_FLOOR and (
+            scene_id not in best or score > best[scene_id][0]
+        ):
+            best[scene_id] = (score, None)
+
+    scene_ids = [sid for sid in best if sid not in exclude_scene_ids]
+    if not scene_ids:
+        return []
+    scenes = {
+        str(scene.id): scene
+        for scene in session.scalars(
+            select(Scene)
+            .where(Scene.id.in_(scene_ids))
+            .options(selectinload(Scene.detections), selectinload(Scene.tags))
+        )
+    }
+
+    items: list[dict[str, Any]] = []
+    for scene_id in scene_ids:
+        scene = scenes.get(scene_id)
+        if scene is None:
+            continue
+        when = _aware(scene.captured_at or scene.created_at)
+        if from_dt and when and when < from_dt:
+            continue
+        if to_dt and when and when > to_dt:
+            continue
+        summary = serialize_scene_summary(scene)
+        if wanted_tag and wanted_tag not in [
+            normalize_term(t) for t in summary["tags"]
+        ]:
+            continue
+        score, det = best[scene_id]
+        rounded = round(score, 3)
+        items.append({
+            "scene": summary,
+            "detection": serialize_detection(det) if det is not None else None,
+            "match_reason": (
+                f"Visually similar to '{query}' (similarity {rounded:.2f}) "
+                "in this saved scene — similarity is not proof the "
+                "object is present."
+            ),
+            "match_kind": "semantic",
+            "score": rounded,
+            "timestamp_ms": (
+                int(det.frame_timestamp_ms)
+                if det is not None
+                and getattr(det, "frame_timestamp_ms", None) is not None
+                else None
+            ),
+            "_evidence_confidence": -1.0,
+            "_when": when,
+        })
+    return items
