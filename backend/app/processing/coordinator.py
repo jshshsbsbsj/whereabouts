@@ -1,4 +1,4 @@
-"""Processing coordinator (PRD Agents 17 queue / 18 capture service).
+"""Processing coordinator (bounded queue + capture processing).
 
 Design (frozen contract + task decision):
 
@@ -19,6 +19,19 @@ Design (frozen contract + task decision):
   preserved for a later retry; no detections are fabricated.
 - Cancellation applies to not-yet-started jobs (``cancel()`` marks
   the job/scene ``skipped``; the worker skips it when dequeued).
+- Video scenes (schema v2 ``media_type='video'``, or a stored
+  ``video_relpath``) route to
+  ``app.services.video_service.process_video_scene`` after the same
+  claim; it extracts keyframes, detects per frame and finalizes the
+  scene/job itself.  Image scenes keep the path below unchanged.
+  Queue bounds and DB-poll overflow behaviour are identical for both.
+- Semantic embeddings (V2): when ``embedder_getter`` returns an
+  embedder (main gates it on ``semantic_enabled`` + model ready),
+  image scenes store a whole-scene embedding plus per-detection
+  crop embeddings, and video scenes get a poster scene embedding
+  (per-frame crops are video_service's hook).  Embedding is
+  best-effort: any failure leaves the scene completed without
+  embeddings, never failed.
 
 Constructor contract (used by ``app.main`` and
 ``app.services.build_state``)::
@@ -28,7 +41,9 @@ Constructor contract (used by ``app.main`` and
 
 ``provider_getter`` / ``settings_getter`` are zero-arg callables so
 provider swaps and persisted-setting changes apply to the next job
-without restarting the worker.
+without restarting the worker.  An optional ``embedder_getter``
+(zero-arg, may return ``None``) supplies the semantic embedder hook
+for video scenes; it is not required by the constructor contract.
 """
 
 from __future__ import annotations
@@ -65,11 +80,13 @@ class ProcessingCoordinator:
         settings_getter: Callable[[], Any] | None = None,
         *,
         max_queue: int = MAX_QUEUE_DEPTH,
+        embedder_getter: Callable[[], Any] | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.paths = paths
         self.provider_getter = provider_getter or (lambda: None)
         self.settings_getter = settings_getter or (lambda: {})
+        self.embedder_getter = embedder_getter or (lambda: None)
         self._queue: "queue.Queue[str]" = queue.Queue(maxsize=max(1, int(max_queue)))
         self._queued: set[str] = set()
         self._lock = threading.Lock()
@@ -243,9 +260,11 @@ class ProcessingCoordinator:
         claim = self._claim(scene_id)
         if claim is None:
             return "skipped"
-        image_relpath = claim
+        media_type, image_relpath = claim
 
         started = time.perf_counter()
+        if media_type == "video":
+            return self._process_video(scene_id, started)
         try:
             provider = self.provider_getter()
             if provider is None:
@@ -254,13 +273,7 @@ class ProcessingCoordinator:
             if health_state == "not_installed":
                 raise _ModelNotInstalled("Model weights are not installed yet.")
 
-            settings = self.settings_getter() or {}
-            if hasattr(settings, "model_dump"):
-                settings = settings.model_dump()
-            if not isinstance(settings, dict):
-                settings = {}
-            confidence = float(settings.get("confidence_threshold", 0.35))
-            inference_size = int(settings.get("inference_size", 416))
+            confidence, inference_size = self._settings_values()
 
             image = self._load_image(image_relpath, scene_id)
             detect_started = time.perf_counter()
@@ -269,6 +282,9 @@ class ProcessingCoordinator:
             detections = _validate(raw_detections, confidence)
 
             annotated_relpath = self._render_annotated(image, detections, scene_id)
+            scene_embedding, crop_embeddings = self._embed_image_scene(
+                image, detections
+            )
             self._save_success(
                 scene_id=scene_id,
                 provider=provider,
@@ -276,6 +292,8 @@ class ProcessingCoordinator:
                 annotated_relpath=annotated_relpath,
                 inference_ms=inference_ms,
                 duration_ms=(time.perf_counter() - started) * 1000.0,
+                scene_embedding=scene_embedding,
+                crop_embeddings=crop_embeddings,
             )
             return "completed"
         except _ModelNotInstalled:
@@ -292,8 +310,69 @@ class ProcessingCoordinator:
                                (time.perf_counter() - started) * 1000.0)
             return "failed"
 
-    def _claim(self, scene_id: str) -> str | None:
-        """Mark scene/job processing; return image relpath or None to skip."""
+    def _settings_values(self) -> tuple[float, int]:
+        settings = self.settings_getter() or {}
+        if hasattr(settings, "model_dump"):
+            settings = settings.model_dump()
+        if not isinstance(settings, dict):
+            settings = {}
+        return (
+            float(settings.get("confidence_threshold", 0.35)),
+            int(settings.get("inference_size", 416)),
+        )
+
+    def _process_video(self, scene_id: str, started: float) -> str:
+        """Route a claimed video scene to video_service (owns finalize).
+
+        ``process_video_scene`` persists the final scene/job state
+        itself (including honest ``model_not_installed`` failure with
+        poster/frames preserved), so its return value is passed
+        through untouched; only an unexpected raise lands here.
+        """
+        try:
+            from app.services.video_service import process_video_scene
+
+            confidence, inference_size = self._settings_values()
+            try:
+                embedder = self.embedder_getter()
+            except Exception:
+                embedder = None
+            session_factory = self.session_factory
+            if session_factory is None:
+                from app.db.session import get_session_factory
+
+                session_factory = get_session_factory()
+            status = process_video_scene(
+                session_factory,
+                self.paths,
+                scene_id,
+                self.provider_getter(),
+                confidence,
+                inference_size,
+                embedder=embedder,
+            )
+            if status == "completed" and embedder is not None:
+                # video_service embeds detection crops; the whole-scene
+                # (poster) embedding is wired here.
+                self._embed_video_poster(scene_id, embedder)
+            return status
+        except Exception as exc:
+            code = _error_code_for(exc)
+            logger.warning(
+                "video_scene_processing_failed scene_id=%s code=%s error_type=%s",
+                scene_id, code, type(exc).__name__,
+            )
+            self._save_failure(scene_id, code,
+                               (time.perf_counter() - started) * 1000.0)
+            return "failed"
+
+    def _claim(self, scene_id: str) -> tuple[str, str] | None:
+        """Mark scene/job processing; return (media_type, relpath).
+
+        ``media_type`` is ``"video"`` when schema v2 says so (or a
+        ``video_relpath`` is stored, for rows written before the
+        column existed); ``None`` return means skip this scene.
+        """
         from app.db.models import ProcessingJob, Scene
 
         with self._session() as session:
@@ -340,9 +419,19 @@ class ProcessingCoordinator:
             job.error_code = None
             scene.status = "processing"
             scene.processing_error_code = None
-            relpath = scene.normalized_relpath or f"library/{scene_id}.jpg"
+            # Schema-v2 fields are read defensively: A2's migration
+            # may not have landed yet, in which case every scene is
+            # an image exactly as before.
+            media_type = getattr(scene, "media_type", None)
+            video_relpath = getattr(scene, "video_relpath", None)
+            if media_type == "video" or video_relpath:
+                media_type = "video"
+                relpath = video_relpath or f"library/{scene_id}.mp4"
+            else:
+                media_type = "image"
+                relpath = scene.normalized_relpath or f"library/{scene_id}.jpg"
             session.commit()
-            return relpath
+            return media_type, relpath
 
     def _load_image(self, relpath: str, scene_id: str):
         from PIL import Image
@@ -379,7 +468,8 @@ class ProcessingCoordinator:
             return None
 
     def _save_success(self, *, scene_id, provider, detections,
-                      annotated_relpath, inference_ms, duration_ms) -> None:
+                      annotated_relpath, inference_ms, duration_ms,
+                      scene_embedding=None, crop_embeddings=None) -> None:
         from app.db.models import Detection, ProcessingJob, Scene
 
         with self._session() as session:
@@ -391,8 +481,9 @@ class ProcessingCoordinator:
             session.query(Detection).filter(
                 Detection.scene_id == scene_id
             ).delete(synchronize_session=False)
-            for det in detections:
-                session.add(Detection(
+            crop_embeddings = crop_embeddings or {}
+            for index, det in enumerate(detections):
+                row = Detection(
                     id=str(uuid.uuid4()),
                     scene_id=scene_id,
                     class_id=int(getattr(det, "class_id", -1) or 0),
@@ -403,7 +494,24 @@ class ProcessingCoordinator:
                     x2=float(det.x2), y2=float(det.y2),
                     is_hidden=False,
                     is_user_edited=False,
-                ))
+                )
+                if crop_embeddings.get(index) is not None:
+                    row.embedding = crop_embeddings[index]
+                session.add(row)
+            if scene_embedding is not None:
+                blob, model_id = scene_embedding
+                from app.db.models import SceneEmbedding
+
+                existing = session.get(SceneEmbedding, scene_id)
+                if existing is None:
+                    session.add(SceneEmbedding(
+                        scene_id=scene_id, embedding=blob,
+                        model_id=model_id, created_at=_utcnow(),
+                    ))
+                else:
+                    existing.embedding = blob
+                    existing.model_id = model_id
+                    existing.created_at = _utcnow()
             scene.status = "completed"
             scene.processing_error_code = None
             scene.inference_ms = float(inference_ms)
@@ -415,6 +523,88 @@ class ProcessingCoordinator:
             self._finish_job(session, ProcessingJob, scene_id,
                              "completed", None, duration_ms)
             session.commit()
+
+    # -- semantic embeddings (best-effort, never fail the scene) -----
+    def _active_embedder(self) -> Any:
+        try:
+            return self.embedder_getter()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _embed_blob(embedder: Any, image: Any) -> bytes | None:
+        try:
+            import numpy as np
+
+            vector = np.asarray(
+                embedder.embed_image(image), dtype="<f4"
+            ).ravel()
+            if vector.size == 0 or not np.all(np.isfinite(vector)):
+                return None
+            return vector.tobytes()
+        except Exception:
+            logger.exception("semantic_embedding_failed")
+            return None
+
+    def _embed_image_scene(self, image, detections):
+        """(scene_embedding, {index: crop_blob}) or (None, {})."""
+        embedder = self._active_embedder()
+        if embedder is None:
+            return None, {}
+        scene_blob = self._embed_blob(embedder, image)
+        scene_embedding = None
+        if scene_blob is not None:
+            scene_embedding = (
+                scene_blob,
+                str(getattr(embedder, "model_id", "semantic") or "semantic"),
+            )
+        crops: dict[int, bytes] = {}
+        width, height = image.size
+        for index, det in enumerate(detections):
+            box = (
+                max(0, int(det.x1 * width)), max(0, int(det.y1 * height)),
+                min(width, int(det.x2 * width)), min(height, int(det.y2 * height)),
+            )
+            if box[2] <= box[0] or box[3] <= box[1]:
+                continue
+            blob = self._embed_blob(embedder, image.crop(box))
+            if blob is not None:
+                crops[index] = blob
+        return scene_embedding, crops
+
+    def _embed_video_poster(self, scene_id: str, embedder: Any) -> None:
+        """Store the poster whole-scene embedding for a video scene."""
+        try:
+            from app.db.models import Scene, SceneEmbedding
+
+            with self._session() as session:
+                scene = session.get(Scene, scene_id)
+                relpath = (
+                    scene.normalized_relpath if scene is not None else None
+                ) or f"library/{scene_id}.jpg"
+            image = self._load_image(relpath, scene_id)
+            blob = self._embed_blob(embedder, image)
+            if blob is None:
+                return
+            model_id = str(
+                getattr(embedder, "model_id", "semantic") or "semantic"
+            )
+            with self._session() as session:
+                existing = session.get(SceneEmbedding, scene_id)
+                if existing is None:
+                    session.add(SceneEmbedding(
+                        scene_id=scene_id, embedding=blob,
+                        model_id=model_id, created_at=_utcnow(),
+                    ))
+                else:
+                    existing.embedding = blob
+                    existing.model_id = model_id
+                    existing.created_at = _utcnow()
+                session.commit()
+        except Exception:
+            logger.exception(
+                "video_poster_embedding_failed scene_id=%s", scene_id
+            )
 
     def _save_failure(self, scene_id: str, code: str, duration_ms: float) -> None:
         try:
