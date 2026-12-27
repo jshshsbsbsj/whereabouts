@@ -135,4 +135,4 @@ Every list/detail view defines: loading (skeleton), empty, error
 → "start the backend" guidance, not a blank screen). Status changes
 (`pending → processing → completed/failed`) are announced politely to
 assistive tech. See [`ACCESSIBILITY.md`](ACCESSIBILITY.md) and
-[`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md).
+[`BRAND.md`](BRAND.md).
