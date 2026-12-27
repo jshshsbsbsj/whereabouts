@@ -10,9 +10,14 @@ worker thread writing while the API reads:
 - ``synchronous=NORMAL`` (safe with WAL, much faster than FULL).
 
 Migrations are an ordered in-code list. Version 1 creates the full
-schema; future versions append ``(version, name, callable)`` steps
-that receive a connection, and ``init_db`` applies any step newer
-than the ``schema_version`` recorded in ``schema_meta``.
+schema; version 2 additively upgrades a v1 database in place (places,
+video/semantic columns, scene embeddings — guarded ``ALTER TABLE``
+steps, no data rewritten); future versions append
+``(version, name, callable)`` steps, and ``init_db`` applies any step
+newer than the ``schema_version`` recorded in ``schema_meta``. On a
+fresh database the v1 step's ``create_all`` already builds the current
+(v2) schema from the models, so the v2 step then runs as a guarded
+no-op — every step is idempotent.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Union
 
-from sqlalchemy import Engine, create_engine, event, select
+from sqlalchemy import Engine, create_engine, event, inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.logging import get_logger, log_event
@@ -33,7 +38,7 @@ import logging
 
 logger = get_logger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _SCHEMA_VERSION_KEY = "schema_version"
 
 DataSource = Union[DataPaths, Path, str]
@@ -141,9 +146,88 @@ def _migrate_v1(engine: Engine) -> None:
     Base.metadata.create_all(engine)
 
 
+
+
+# -- schema v2 (additive) ------------------------------------------------
+#
+# Column DDL for ALTER TABLE ... ADD COLUMN. Defaults satisfy the
+# CHECK constraints for pre-existing rows, and the place_id foreign key
+# defaults to NULL, which is what SQLite requires when adding a
+# REFERENCES column to a populated table.
+_V2_ADDED_COLUMNS: dict[str, dict[str, str]] = {
+    "scenes": {
+        "media_type": (
+            "VARCHAR(16) NOT NULL DEFAULT 'image' "
+            "CHECK (media_type IN ('image','video'))"
+        ),
+        "place_id": "VARCHAR(36) REFERENCES places(id) ON DELETE SET NULL",
+        "duration_ms": "INTEGER",
+        "video_relpath": "VARCHAR(512)",
+        "frame_count": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "detections": {
+        "frame_timestamp_ms": "INTEGER",
+        "embedding": "BLOB",
+        "source": (
+            "VARCHAR(16) NOT NULL DEFAULT 'detector' "
+            "CHECK (source IN ('detector','open_vocab'))"
+        ),
+    },
+}
+
+_V2_INDEXES: tuple[tuple[str, str, str], ...] = (
+    ("ix_scenes_place_id", "scenes", "place_id"),
+    ("ix_scenes_media_type", "scenes", "media_type"),
+    ("ix_detections_frame_timestamp_ms", "detections", "frame_timestamp_ms"),
+)
+
+
+def _migrate_v2(engine: Engine) -> None:
+    """Schema v2: places + video/semantic columns, additive only.
+
+    Upgrades an existing v1 database in place: creates the new
+    ``places``/``scene_embeddings`` tables, adds any missing columns
+    to ``scenes``/``detections`` (each guarded by a column-existence
+    check, so re-running is a no-op), and creates the v2 indexes.
+    Existing rows keep their data; new columns take their defaults
+    (``media_type='image'``, ``source='detector'``, ``frame_count=0``,
+    everything else NULL).
+    """
+    # New tables first: scenes.place_id references places(id).
+    for table_name in ("places", "scene_embeddings"):
+        Base.metadata.tables[table_name].create(engine, checkfirst=True)
+
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    with engine.begin() as connection:
+        for table_name, columns in _V2_ADDED_COLUMNS.items():
+            if table_name not in existing_tables:
+                # Fresh/partial DB: create_all (v1 step / init_db's
+                # final pass) builds the table with v2 columns.
+                continue
+            present = {col["name"] for col in inspector.get_columns(table_name)}
+            for column_name, ddl in columns.items():
+                if column_name not in present:
+                    connection.execute(
+                        text(
+                            f"ALTER TABLE {table_name} "
+                            f"ADD COLUMN {column_name} {ddl}"
+                        )
+                    )
+        for index_name, table_name, column_name in _V2_INDEXES:
+            if table_name in existing_tables:
+                connection.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS {index_name} "
+                        f"ON {table_name} ({column_name})"
+                    )
+                )
+
+
 #: Ordered migration steps: (version, name, apply). Append-only.
 MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
     (1, "initial_schema", _migrate_v1),
+    (2, "places_video_semantic", _migrate_v2),
 ]
 
 
