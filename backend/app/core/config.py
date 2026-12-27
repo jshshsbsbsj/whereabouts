@@ -22,7 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 
 APP_NAME = "WHEREABOUTS"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 PROVIDER_YOLOX = "yolox"
 PROVIDER_FAKE = "fake"
